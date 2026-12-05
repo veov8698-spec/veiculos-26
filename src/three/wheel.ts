@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Mats } from './materials'
-import { sidewallTex, noiseTex, type TireKind } from './tex'
+import { sidewallTex, imgTex, type TireKind } from './tex'
+import rubberR from './assets/rubber_r.jpg'
 import { cylBetween } from './geo'
 
 export interface WheelSpec {
@@ -67,9 +68,11 @@ function buildTire(s: WheelSpec, M: Mats) {
   const rubber = M.rubber.clone()
   rubber.name = M.rubber.name
   rubber.side = THREE.DoubleSide
-  if (s.kind === 'gravel' || s.kind === 'mud') rubber.color.setHex(0x1b1917)
+  if (s.kind === 'gravel' || s.kind === 'mud') rubber.color.setHex(0x24201c)
   const sideTex = sidewallTex(s.kind, s.band, s.sizeText, s.rimR / R, s.wear)
-  const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.9, roughnessMap: noiseTex('rub', 512, 24, 4, 140, 255), bumpMap: sideTex, bumpScale: 1.2, metalness: 0 })
+  // sidewall: moulded lettering relief + real rubber roughness; gravel/mud tyres carry a light dust film
+  const dusty = s.kind === 'gravel' || s.kind === 'mud'
+  const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, color: dusty ? 0xcdc3b3 : 0xeeeeee, roughness: 1.0, roughnessMap: imgTex(rubberR, { repeat: [3, 3], aniso: 8 }), bumpMap: sideTex, bumpScale: 1.2, metalness: 0 })
   sideMat.name = 'MI_Tire_Sidewall_Lettering'
   const rIn = s.rimR + 0.003
   const rOut = R - 0.028

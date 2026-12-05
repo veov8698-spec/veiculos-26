@@ -202,7 +202,8 @@ export function extrudeShape(shape: THREE.Shape, depth: number, bevel = 0.003, c
     curveSegments: curveSeg,
   })
   g.translate(0, 0, -depth / 2)
-  return g
+  // creased normals: soft-bevelled panels shade smoothly (no faceting) while 90° edges stay crisp
+  return toCreasedNormals(g, 0.95)
 }
 
 /** Cylinder between two points */

@@ -168,7 +168,7 @@ export function buildCar(s: CarSpec): BuiltCar {
   const xRD = -s.wb / 2 + Ra + 0.03
   const doorX = (door0 + xB) / 2
   const lv = paintLivery(s.livery, { L: xF - xR, doorX, beltY: s.beltF, noseTop: s.hoodNose, roofY: s.yr })
-  const paint = makePaint(lv, 0xffffff, 0.08)
+  const paint = makePaint(lv, 0xffffff, 0.08, { wheels: { fx: s.wb / 2, rx: -s.wb / 2, R: T.R, Ra } })
   paint.userData.uniforms.uDirt.value = s.dirt
   const M = makeMaterials(paint, { rim: T.rimColor, caliper: T.caliper, spring: T.spring, tire: T.kind })
   const { cav, well, hole } = darkMats(M)
@@ -704,7 +704,7 @@ export function buildCar(s: CarSpec): BuiltCar {
         lip.scale.set(1, 1, 1)
         trimGrp.add(lip)
         if (s.flareLip > 0.02) {
-          const nrmFn = (p: THREE.Vector3) => V(0, 0.3, sd).normalize()
+          const nrmFn = () => V(0, 0.3, sd).normalize()
           const rv = rivetsAlong(pts.map((p) => p.clone().add(V(0, 0, sd * (s.flareLip * 0.9)))), 22, 0.0075, M.bolt, nrmFn)
           rv.rotation.set(0, 0, 0)
           trimGrp.add(rv)
@@ -774,8 +774,8 @@ export function buildCar(s: CarSpec): BuiltCar {
         wg.add(el2)
       }
       for (const sd of [-1, 1]) {
-        const ep = wingEndplate(chord + 0.08, 0.28, M, sd * (span / 2))
-        ep.position.x = 0.03
+        const ep = wingEndplate(chord + 0.06, 0.28, M, sd * (span / 2))
+        ep.position.x = 0.0
         wg.add(ep)
         const up = new THREE.Shape()
         up.moveTo(0, 0)
@@ -801,12 +801,12 @@ export function buildCar(s: CarSpec): BuiltCar {
     } else if (s.wing === 'roof') {
       const wg = new THREE.Group()
       wg.name = 'RoofSpoiler'
-      const span = zt(s.xc) * 2 + 0.2
-      const el = wingElement(span, 0.26, 0.04, M, true)
+      const span = (zt(s.xc) + 0.045) * 2 - 0.02 // flush with the roof-panel edges
+      const el = wingElement(span, 0.26, 0.05, M, true)
       wg.add(el)
       for (const sd of [-1, 1]) {
-        const ep = wingEndplate(0.28, 0.12, M, sd * (span / 2))
-        ep.position.x = 0.02
+        const ep = wingEndplate(0.27, 0.13, M, sd * (span / 2))
+        ep.position.x = 0.0
         wg.add(ep)
       }
       wg.position.set(s.xc + 0.1, s.yr - 0.03, 0)
@@ -853,7 +853,7 @@ export function buildCar(s: CarSpec): BuiltCar {
       const rx0 = s.xb - 0.02
       const rxs = [rx0 + 0.2, rx0 + 0.1, rx0 - 0.05, rx0 - 0.3, rx0 - 0.5]
       const hts = [0.0, 0.1, 0.12, 0.09, 0.0]
-      const rr: P2[][] = rxs.map((x, i) => {
+      const rr: P2[][] = rxs.map((_x, i) => {
         const w = 0.19 - i * 0.015
         const h = hts[i]
         const y0_ = s.yr + 0.012 - 0.01
@@ -1062,6 +1062,7 @@ export function buildCar(s: CarSpec): BuiltCar {
     interior: { pos: [x0 - 1.2, floorY + 0.98, 0.52], target: [x0 - 0.4, floorY + 0.55, -0.33] },
     interiorTop: { pos: [x0 - 0.35, 2.2, 1.9], target: [x0 - 0.7, floorY + 0.4, -0.15] },
   }
+  anchors.glass = anchors.mirror // 'Vidros / retrovisor' close-up (view previously had no camera anchor)
   return { root, spec: s, wheels, mats: M, paint, shell, greenhouse: gh, interior, chassis, dims, anchors, report, dispose }
 }
 

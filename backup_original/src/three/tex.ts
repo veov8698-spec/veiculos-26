@@ -1,0 +1,548 @@
+import * as THREE from 'three'
+
+let seedState = 1337
+export function seed(s: number) {
+  seedState = s >>> 0 || 1
+}
+export function rnd() {
+  seedState = (seedState * 1664525 + 1013904223) >>> 0
+  return seedState / 4294967296
+}
+
+export function canvas(w: number, h: number) {
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  return c
+}
+
+export function toTex(c: HTMLCanvasElement, opts: { srgb?: boolean; repeat?: [number, number]; aniso?: number } = {}) {
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = opts.srgb === false ? THREE.NoColorSpace : THREE.SRGBColorSpace
+  t.anisotropy = opts.aniso ?? 8
+  if (opts.repeat) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping
+    t.repeat.set(opts.repeat[0], opts.repeat[1])
+  }
+  t.needsUpdate = true
+  return t
+}
+
+/** tileable fractal value-noise as 0..1 float array */
+function noiseField(size: number, cells: number, octaves: number) {
+  const out = new Float32Array(size * size)
+  let amp = 1
+  let total = 0
+  for (let o = 0; o < octaves; o++) {
+    const n = cells * 2 ** o
+    const grid = new Float32Array(n * n)
+    for (let i = 0; i < grid.length; i++) grid[i] = rnd()
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const fx = (x / size) * n,
+          fy = (y / size) * n
+        const x0 = Math.floor(fx) % n,
+          y0 = Math.floor(fy) % n
+        const x1 = (x0 + 1) % n,
+          y1 = (y0 + 1) % n
+        let tx = fx - Math.floor(fx),
+          ty = fy - Math.floor(fy)
+        tx = tx * tx * (3 - 2 * tx)
+        ty = ty * ty * (3 - 2 * ty)
+        const a = grid[y0 * n + x0] * (1 - tx) + grid[y0 * n + x1] * tx
+        const b = grid[y1 * n + x0] * (1 - tx) + grid[y1 * n + x1] * tx
+        out[y * size + x] += (a * (1 - ty) + b * ty) * amp
+      }
+    total += amp
+    amp *= 0.5
+  }
+  for (let i = 0; i < out.length; i++) out[i] /= total
+  return out
+}
+
+const cache = new Map<string, THREE.Texture>()
+function memo(key: string, f: () => THREE.Texture) {
+  let t = cache.get(key)
+  if (!t) {
+    t = f()
+    cache.set(key, t)
+  }
+  return t
+}
+export function disposeTexCache() {
+  cache.forEach((t) => t.dispose())
+  cache.clear()
+}
+
+export function noiseTex(key: string, size = 512, cells = 8, octaves = 4, lo = 0, hi = 255, repeat: [number, number] = [1, 1]) {
+  return memo(`n${key}${size}${cells}${octaves}${lo}${hi}${repeat}`, () => {
+    const c = canvas(size, size)
+    const ctx = c.getContext('2d')!
+    const img = ctx.createImageData(size, size)
+    const f = noiseField(size, cells, octaves)
+    for (let i = 0; i < f.length; i++) {
+      const v = lo + f[i] * (hi - lo)
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v
+      img.data[i * 4 + 3] = 255
+    }
+    ctx.putImageData(img, 0, 0)
+    return toTex(c, { srgb: false, repeat })
+  })
+}
+
+/** fine speckle / orange-peel micro roughness */
+export function microTex(repeat: [number, number] = [8, 8]) {
+  return memo('micro' + repeat, () => {
+    const size = 256
+    const c = canvas(size, size)
+    const ctx = c.getContext('2d')!
+    const img = ctx.createImageData(size, size)
+    for (let i = 0; i < size * size; i++) {
+      const v = 128 + (rnd() - 0.5) * 110
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v
+      img.data[i * 4 + 3] = 255
+    }
+    ctx.putImageData(img, 0, 0)
+    return toTex(c, { srgb: false, repeat })
+  })
+}
+
+/** 2x2 twill carbon fibre */
+export function carbonTex(repeat: [number, number] = [6, 6]) {
+  return memo('carbon' + repeat, () => {
+    const s = 256
+    const c = canvas(s, s)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#0a0a0b'
+    ctx.fillRect(0, 0, s, s)
+    const cell = 16
+    for (let j = 0; j < s / cell; j++)
+      for (let i = 0; i < s / cell; i++) {
+        const dirX = (Math.floor(i / 1) + Math.floor(j / 1)) % 2 === 0
+        const g = dirX ? ctx.createLinearGradient(i * cell, 0, i * cell + cell, 0) : ctx.createLinearGradient(0, j * cell, 0, j * cell + cell)
+        g.addColorStop(0, '#050506')
+        g.addColorStop(0.5, '#3b3d42')
+        g.addColorStop(1, '#08080a')
+        ctx.fillStyle = g
+        ctx.fillRect(i * cell + 0.5, j * cell + 0.5, cell - 1, cell - 1)
+        // fine tows
+        ctx.strokeStyle = 'rgba(120,125,135,0.10)'
+        ctx.lineWidth = 0.6
+        for (let k = 1; k < 5; k++) {
+          ctx.beginPath()
+          if (dirX) {
+            ctx.moveTo(i * cell + k * 3.2, j * cell)
+            ctx.lineTo(i * cell + k * 3.2, j * cell + cell)
+          } else {
+            ctx.moveTo(i * cell, j * cell + k * 3.2)
+            ctx.lineTo(i * cell + cell, j * cell + k * 3.2)
+          }
+          ctx.stroke()
+        }
+      }
+    return toTex(c, { repeat, aniso: 16 })
+  })
+}
+
+export function fabricTex(base = '#161618', thread = '#2a2a2e', repeat: [number, number] = [5, 5]) {
+  return memo('fab' + base + thread + repeat, () => {
+    const s = 256
+    const c = canvas(s, s)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = base
+    ctx.fillRect(0, 0, s, s)
+    const st = 8
+    for (let j = 0; j < s / st; j++)
+      for (let i = 0; i < s / st; i++) {
+        const x = i * st + (j % 2) * (st / 2)
+        const y = j * st
+        ctx.strokeStyle = thread
+        ctx.lineWidth = 1.4
+        ctx.beginPath()
+        ctx.moveTo(x, y + 1)
+        ctx.lineTo(x + st / 4, y + st - 1)
+        ctx.lineTo(x + st / 2, y + 1)
+        ctx.stroke()
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)'
+        ctx.beginPath()
+        ctx.moveTo(x + st / 2 + 1, y + 2)
+        ctx.lineTo(x + st / 2 + 1, y + st)
+        ctx.stroke()
+      }
+    const img = ctx.getImageData(0, 0, s, s)
+    for (let i = 0; i < img.data.length; i += 4) {
+      const n = (rnd() - 0.5) * 18
+      img.data[i] += n
+      img.data[i + 1] += n
+      img.data[i + 2] += n
+    }
+    ctx.putImageData(img, 0, 0)
+    return toTex(c, { repeat, aniso: 8 })
+  })
+}
+
+/** suede / alcantara */
+export function suedeTex(repeat: [number, number] = [6, 6]) {
+  return memo('suede' + repeat, () => {
+    const s = 256
+    const c = canvas(s, s)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#121214'
+    ctx.fillRect(0, 0, s, s)
+    for (let i = 0; i < 9000; i++) {
+      const v = 10 + rnd() * 36
+      ctx.fillStyle = `rgba(${v},${v},${v + 3},0.55)`
+      ctx.fillRect(rnd() * s, rnd() * s, 1 + rnd() * 1.4, 1 + rnd() * 1.4)
+    }
+    return toTex(c, { repeat })
+  })
+}
+
+/** aluminium tread plate (lozenge pattern) */
+export function treadPlateTex(repeat: [number, number] = [4, 4], asBump = false) {
+  return memo('tread' + repeat + asBump, () => {
+    const s = 256
+    const c = canvas(s, s)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = asBump ? '#202020' : '#8c9097'
+    ctx.fillRect(0, 0, s, s)
+    const n = 4
+    const cw = s / n
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const cx = i * cw + cw / 2,
+          cy = j * cw + cw / 2
+        for (const ang of [Math.PI / 4, -Math.PI / 4]) {
+          ctx.save()
+          ctx.translate(cx + (ang > 0 ? -cw * 0.0 : 0), cy)
+          ctx.rotate(ang * ((i + j) % 2 ? 1 : -1))
+          ctx.translate(ang > 0 ? -cw * 0.17 : cw * 0.17, 0)
+          const g = ctx.createLinearGradient(-cw * 0.28, 0, cw * 0.28, 0)
+          if (asBump) {
+            g.addColorStop(0, '#999')
+            g.addColorStop(0.5, '#fff')
+            g.addColorStop(1, '#999')
+          } else {
+            g.addColorStop(0, '#6d7077')
+            g.addColorStop(0.5, '#d4d7dc')
+            g.addColorStop(1, '#6d7077')
+          }
+          ctx.fillStyle = g
+          ctx.beginPath()
+          ctx.ellipse(0, 0, cw * 0.28, cw * 0.075, 0, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.restore()
+        }
+      }
+    return toTex(c, { srgb: !asBump, repeat, aniso: 16 })
+  })
+}
+
+export function brushedTex(repeat: [number, number] = [2, 2], light = 150) {
+  return memo('brushed' + repeat + light, () => {
+    const s = 512
+    const c = canvas(s, s)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = `rgb(${light},${light},${light + 4})`
+    ctx.fillRect(0, 0, s, s)
+    for (let i = 0; i < 2600; i++) {
+      const v = light + (rnd() - 0.5) * 70
+      ctx.strokeStyle = `rgba(${v},${v},${v + 4},0.35)`
+      ctx.lineWidth = 0.5 + rnd()
+      const y = rnd() * s
+      const x = rnd() * s
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x + 40 + rnd() * 240, y + (rnd() - 0.5) * 1.2)
+      ctx.stroke()
+    }
+    return toTex(c, { repeat, aniso: 8 })
+  })
+}
+
+/** hex mesh used behind grilles / intakes */
+export function meshTex(repeat: [number, number] = [8, 8]) {
+  return memo('mesh' + repeat, () => {
+    const s = 128
+    const c = canvas(s, s)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#030303'
+    ctx.fillRect(0, 0, s, s)
+    ctx.strokeStyle = '#4a4d52'
+    ctx.lineWidth = 3
+    const r = 14
+    const h = r * Math.sqrt(3)
+    for (let row = -1; row < s / h + 2; row++)
+      for (let col = -1; col < s / (r * 1.5) + 2; col++) {
+        const cx = col * r * 1.5
+        const cy = row * h + (col % 2 ? h / 2 : 0)
+        ctx.beginPath()
+        for (let k = 0; k < 6; k++) {
+          const a = (Math.PI / 3) * k
+          const px = cx + r * 0.92 * Math.cos(a)
+          const py = cy + r * 0.92 * Math.sin(a)
+          if (k === 0) ctx.moveTo(px, py)
+          else ctx.lineTo(px, py)
+        }
+        ctx.closePath()
+        ctx.stroke()
+      }
+    return toTex(c, { repeat, aniso: 8 })
+  })
+}
+
+/** license plate (fictional) */
+export function plateTex(text: string, bg = '#f1f1ec', fg = '#121212', band = '#1c3f94') {
+  const w = 1040,
+    h = 220
+  const c = canvas(w, h)
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, w, h)
+  ctx.fillStyle = band
+  ctx.fillRect(0, 0, 90, h)
+  ctx.fillStyle = '#fff'
+  ctx.font = 'bold 40px Arial, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillText('RLY', 45, h - 40)
+  // stars-like dots
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2
+    ctx.fillStyle = '#ffd400'
+    ctx.beginPath()
+    ctx.arc(45 + Math.cos(a) * 24, 62 + Math.sin(a) * 24, 3.2, 0, 7)
+    ctx.fill()
+  }
+  ctx.fillStyle = fg
+  ctx.textAlign = 'center'
+  ctx.font = 'bold 168px "Arial Narrow", Arial, sans-serif'
+  ctx.shadowColor = 'rgba(255,255,255,0.7)'
+  ctx.shadowOffsetY = 3
+  ctx.fillText(text, 90 + (w - 90) / 2, 168)
+  ctx.shadowColor = 'transparent'
+  ctx.strokeStyle = 'rgba(0,0,0,0.65)'
+  ctx.lineWidth = 8
+  ctx.strokeRect(10, 10, w - 20, h - 20)
+  const img = ctx.getImageData(0, 0, w, h)
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (rnd() - 0.5) * 14
+    img.data[i] += n
+    img.data[i + 1] += n
+    img.data[i + 2] += n
+  }
+  ctx.putImageData(img, 0, 0)
+  return toTex(c, { aniso: 16 })
+}
+
+function arcText(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, radius: number, center: number, inward: boolean) {
+  const total = ctx.measureText(text).width
+  const span = total / radius
+  let a = center - span / 2
+  if (inward) a = center + span / 2
+  for (const ch of text) {
+    const cw = ctx.measureText(ch).width
+    const da = cw / radius
+    ctx.save()
+    if (!inward) {
+      const ang = a + da / 2
+      ctx.translate(cx + Math.cos(ang) * radius, cy + Math.sin(ang) * radius)
+      ctx.rotate(ang + Math.PI / 2)
+    } else {
+      const ang = a - da / 2
+      ctx.translate(cx + Math.cos(ang) * radius, cy + Math.sin(ang) * radius)
+      ctx.rotate(ang - Math.PI / 2)
+    }
+    ctx.fillText(ch, 0, 0)
+    ctx.restore()
+    a += inward ? -da : da
+  }
+}
+
+export type TireKind = 'gravel' | 'asphalt' | 'snow' | 'mud'
+
+/** polar texture for sidewall, canvas covers outer tread radius */
+export function sidewallTex(kind: TireKind, band: string, size: string, ratio: number, wear = 0.5) {
+  const S = 2048
+  const c = canvas(S, S)
+  const ctx = c.getContext('2d')!
+  const cx = S / 2
+  const R = S / 2
+  ctx.fillStyle = '#121212'
+  ctx.fillRect(0, 0, S, S)
+  // concentric moulded ribs
+  for (let i = 0; i < 40; i++) {
+    const r = R * (ratio + 0.03 + i * 0.0062)
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(60,60,60,0.55)' : 'rgba(0,0,0,0.5)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(cx, cx, r, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  // colour identification band
+  ctx.lineWidth = R * 0.02
+  ctx.strokeStyle = band
+  ctx.beginPath()
+  ctx.arc(cx, cx, R * 0.735, 0.15, Math.PI * 0.95)
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(cx, cx, R * 0.735, Math.PI * 1.15, Math.PI * 1.95)
+  ctx.stroke()
+  // lettering
+  ctx.fillStyle = '#d9d9d2'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = `bold ${R * 0.085}px "Arial Black", Arial, sans-serif`
+  arcText(ctx, kind === 'asphalt' ? 'KAIRO  S-TARMAC' : kind === 'snow' ? 'KAIRO  ICE-GRIP' : kind === 'mud' ? 'KAIRO  MUD-KING' : 'KAIRO  GRAVEL-X', cx, cx, R * 0.83, -Math.PI / 2, false)
+  ctx.font = `bold ${R * 0.045}px Arial, sans-serif`
+  ctx.fillStyle = '#bdbdb6'
+  arcText(ctx, size, cx, cx, R * 0.79, Math.PI / 2, true)
+  ctx.font = `${R * 0.028}px Arial, sans-serif`
+  arcText(ctx, 'TUBELESS · RALLY COMPETITION USE ONLY · MADE IN EU', cx, cx, R * 0.68, Math.PI * 0.12, false)
+  ctx.font = `${R * 0.03}px monospace`
+  arcText(ctx, 'DOT  4K2X  KRXE  3524', cx, cx, R * 0.675, Math.PI * 1.15, false)
+  // rotation arrow
+  ctx.save()
+  ctx.translate(cx + R * 0.86, cx)
+  ctx.rotate(Math.PI / 2)
+  ctx.fillStyle = '#cfcfc8'
+  ctx.beginPath()
+  ctx.moveTo(0, -R * 0.07)
+  ctx.lineTo(R * 0.02, 0)
+  ctx.lineTo(-R * 0.02, 0)
+  ctx.fill()
+  ctx.fillRect(-R * 0.007, 0, R * 0.014, R * 0.05)
+  ctx.restore()
+  // scuffs and wear
+  for (let i = 0; i < 90 * wear; i++) {
+    ctx.strokeStyle = `rgba(150,150,145,${0.05 + rnd() * 0.12})`
+    ctx.lineWidth = 0.8 + rnd() * 2
+    const a = rnd() * Math.PI * 2
+    const r = R * (ratio + 0.05 + rnd() * (0.95 - ratio - 0.06))
+    ctx.beginPath()
+    ctx.arc(cx, cx, r, a, a + rnd() * 0.3)
+    ctx.stroke()
+  }
+  const img = ctx.getImageData(0, 0, S, S)
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (rnd() - 0.5) * 12
+    img.data[i] += n
+    img.data[i + 1] += n
+    img.data[i + 2] += n
+  }
+  ctx.putImageData(img, 0, 0)
+  return toTex(c, { aniso: 16 })
+}
+
+/** digital cluster / telemetry screens */
+export function screenTex(kind: 'cluster' | 'telemetry' | 'switch') {
+  return memo('scr' + kind, () => {
+    const w = 512,
+      h = kind === 'cluster' ? 200 : 256
+    const c = canvas(w, h)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#05080a'
+    ctx.fillRect(0, 0, w, h)
+    if (kind === 'cluster') {
+      for (let i = 0; i < 40; i++) {
+        const t = i / 39
+        ctx.fillStyle = i < 26 ? '#35e07a' : i < 33 ? '#f4c430' : '#ff3b30'
+        ctx.globalAlpha = i < 31 ? 1 : 0.22
+        ctx.fillRect(20 + i * 11.8, 18, 8, 26 + t * 16)
+      }
+      ctx.globalAlpha = 1
+      ctx.fillStyle = '#e8f4ff'
+      ctx.font = 'bold 118px "Arial Black", Arial'
+      ctx.textAlign = 'center'
+      ctx.fillText('3', w / 2, 150)
+      ctx.font = 'bold 44px Arial'
+      ctx.textAlign = 'left'
+      ctx.fillText('142', 24, 150)
+      ctx.font = '18px Arial'
+      ctx.fillStyle = '#7fa0b4'
+      ctx.fillText('km/h', 28, 176)
+      ctx.textAlign = 'right'
+      ctx.fillStyle = '#e8f4ff'
+      ctx.font = 'bold 44px Arial'
+      ctx.fillText('7480', w - 24, 150)
+      ctx.font = '18px Arial'
+      ctx.fillStyle = '#7fa0b4'
+      ctx.fillText('rpm', w - 26, 176)
+      ctx.fillStyle = '#ff9f1c'
+      ctx.fillRect(w / 2 - 34, 168, 68, 5)
+    } else if (kind === 'telemetry') {
+      ctx.fillStyle = '#ff2a1a'
+      ctx.font = 'bold 120px "Courier New", monospace'
+      ctx.textAlign = 'center'
+      ctx.fillText('1.42', w / 2, 140)
+      ctx.font = 'bold 46px monospace'
+      ctx.fillText('BOOST  bar', w / 2, 200)
+      ctx.fillStyle = '#ff6a50'
+      ctx.font = '28px monospace'
+      ctx.fillText('OIL 98C  WTR 87C  FUEL 61%', w / 2, 240)
+    } else {
+      ctx.fillStyle = '#ff3b30'
+      ctx.font = 'bold 60px monospace'
+      ctx.textAlign = 'center'
+      ctx.fillText('IGN  ●  START', w / 2, 120)
+    }
+    // scanline sheen
+    const g = ctx.createLinearGradient(0, 0, w, h)
+    g.addColorStop(0, 'rgba(255,255,255,0.10)')
+    g.addColorStop(0.45, 'rgba(255,255,255,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, w, h)
+    return toTex(c, { aniso: 8 })
+  })
+}
+
+/** red/yellow label for extinguisher, sticker etc. */
+export function labelTex(lines: string[], bg = '#f2f0e8', fg = '#c0141c') {
+  const c = canvas(256, 256)
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, 256, 256)
+  ctx.fillStyle = fg
+  ctx.fillRect(0, 0, 256, 54)
+  ctx.fillStyle = '#fff'
+  ctx.font = 'bold 34px Arial'
+  ctx.textAlign = 'center'
+  ctx.fillText(lines[0], 128, 40)
+  ctx.fillStyle = '#222'
+  ctx.font = '24px Arial'
+  lines.slice(1).forEach((l, i) => ctx.fillText(l, 128, 96 + i * 34))
+  return toTex(c)
+}
+
+export function groundTex(kind: 'gravel' | 'asphalt' | 'forest' | 'concrete' | 'studio', repeat = 14) {
+  return memo('ground' + kind + repeat, () => {
+    const s = 1024
+    const c = canvas(s, s)
+    const ctx = c.getContext('2d')!
+    const base = { gravel: [128, 112, 92], asphalt: [58, 59, 62], forest: [70, 58, 40], concrete: [118, 119, 120], studio: [190, 192, 195] }[kind]
+    ctx.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`
+    ctx.fillRect(0, 0, s, s)
+    const f = noiseField(256, 8, 5)
+    const img = ctx.getImageData(0, 0, s, s)
+    for (let y = 0; y < s; y++)
+      for (let x = 0; x < s; x++) {
+        const n = f[(y >> 2) * 256 + (x >> 2)] - 0.5
+        const sp = (rnd() - 0.5) * (kind === 'gravel' ? 60 : kind === 'studio' ? 4 : 26)
+        const k = (y * s + x) * 4
+        const m = kind === 'studio' ? 40 : 90
+        img.data[k] = base[0] + n * m + sp
+        img.data[k + 1] = base[1] + n * m + sp
+        img.data[k + 2] = base[2] + n * m * 0.9 + sp
+      }
+    ctx.putImageData(img, 0, 0)
+    if (kind === 'gravel' || kind === 'forest') {
+      for (let i = 0; i < 2600; i++) {
+        const v = 70 + rnd() * 120
+        ctx.fillStyle = `rgba(${v},${v * 0.92},${v * 0.8},0.55)`
+        ctx.beginPath()
+        ctx.ellipse(rnd() * s, rnd() * s, 1 + rnd() * 3.5, 1 + rnd() * 2.5, rnd() * 3, 0, 7)
+        ctx.fill()
+      }
+    }
+    return toTex(c, { repeat: [repeat, repeat], aniso: 16 })
+  })
+}

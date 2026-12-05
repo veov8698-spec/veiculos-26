@@ -546,3 +546,28 @@ export function groundTex(kind: 'gravel' | 'asphalt' | 'forest' | 'concrete' | '
     return toTex(c, { repeat: [repeat, repeat], aniso: 16 })
   })
 }
+
+// ---------------------------------------------------------------------------
+// Real PBR image maps (CC0, ambientCG) — shared decoded image, per-use texture settings
+const imgCache = new Map<string, HTMLImageElement>()
+export function imgTex(url: string, o: { srgb?: boolean; repeat?: [number, number]; aniso?: number } = {}) {
+  const t = new THREE.Texture()
+  t.colorSpace = o.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  const r = o.repeat ?? [1, 1]
+  t.repeat.set(r[0], r[1])
+  t.anisotropy = o.aniso ?? 8
+  let img = imgCache.get(url)
+  if (!img) {
+    img = new Image()
+    img.src = url
+    imgCache.set(url, img)
+  }
+  const apply = () => {
+    t.image = img!
+    t.needsUpdate = true
+  }
+  if (img.complete && img.naturalWidth) apply()
+  else img.addEventListener('load', apply, { once: true })
+  return t
+}

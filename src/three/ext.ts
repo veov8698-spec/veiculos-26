@@ -68,7 +68,7 @@ export function headlight(w: number, h: number, depth: number, kind: HeadKind, M
     g.add(p)
   }
   // 5 chrome reflector backdrop (stepped panels)
-  const refl = mesh(new THREE.BoxGeometry(0.004, h * 0.86, w * 0.94), M.chrome, 'Reflector_Backplate')
+  const refl = mesh(new THREE.BoxGeometry(0.004, h * 0.86, w * 0.94), M.reflector, 'Reflector_Backplate')
   refl.position.x = -depth - 0.008
   g.add(refl)
   // 6 projector units
@@ -87,7 +87,7 @@ export function headlight(w: number, h: number, depth: number, kind: HeadKind, M
     }
     const bowl = new THREE.LatheGeometry(pts, 36)
     bowl.rotateZ(-Math.PI / 2)
-    const bowlM = M.chrome.clone()
+    const bowlM = M.reflector.clone()
     bowlM.side = THREE.DoubleSide
     u.add(mesh(bowl, bowlM, 'Reflector_Bowl'))
     // barrel + shutter
@@ -161,7 +161,7 @@ export function taillight(w: number, h: number, depth: number, M: Mats): THREE.G
   const back = mesh(new THREE.BoxGeometry(wall, h, w), M.plasticGrey, 'Housing_Back')
   back.position.x = -depth - 0.012
   g.add(back)
-  const refl = mesh(new THREE.BoxGeometry(0.004, h * 0.9, w * 0.94), M.chrome, 'Reflector')
+  const refl = mesh(new THREE.BoxGeometry(0.004, h * 0.9, w * 0.94), M.reflector, 'Reflector')
   refl.position.x = -depth - 0.008
   g.add(refl)
   for (const sy of [-1, 1]) {
@@ -418,7 +418,7 @@ function airfoil(chord: number, thick: number, camber: number) {
   for (let i = 0; i <= N; i++) {
     const x = Math.pow(i / N, 1.6)
     const yt = 5 * thick * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1015 * x ** 4)
-    const yc = camber * Math.sin(Math.PI * x) * 0.5
+    const yc = -camber * Math.sin(Math.PI * x) * 0.5 // inverted camber: belly convex, top face near-flat (downforce)
     up.push([x * chord, (yc + yt) * chord])
     lo.push([x * chord, (yc - yt) * chord])
   }
@@ -432,7 +432,7 @@ function airfoil(chord: number, thick: number, camber: number) {
 export function wingElement(span: number, chord: number, aoa: number, M: Mats, gurney = true) {
   const g = new THREE.Group()
   g.name = 'Wing_Element'
-  const shape = airfoil(chord, 0.07, 0.085)
+  const shape = airfoil(chord, 0.062, 0.09)
   const geo = new THREE.ExtrudeGeometry(shape, { depth: span, bevelEnabled: false, curveSegments: 1, steps: 1 })
   geo.translate(0, 0, -span / 2)
   geo.rotateY(Math.PI)
@@ -447,20 +447,27 @@ export function wingElement(span: number, chord: number, aoa: number, M: Mats, g
   return g
 }
 
-export function wingEndplate(chordLen: number, h: number, M: Mats, side: 1 | -1) {
+/**
+ * Wing endplate: slim rally-style plate. Lower edge rises toward the rear, upper edge is raked
+ * (low at the leading edge, tallest at the trailing edge) with softened corners and a rolled edge.
+ * Local +x forward, wing leading edge at x = 0; plate is centred on the blade tip (z = side).
+ */
+export function wingEndplate(chordLen: number, h: number, M: Mats, side: 1 | -1 | number) {
+  const L = chordLen
   const s = new THREE.Shape()
-  s.moveTo(0, 0)
-  s.lineTo(-chordLen, -0.015)
-  s.lineTo(-chordLen - 0.02, h * 0.8)
-  s.lineTo(-chordLen * 0.82, h)
-  s.lineTo(0.015, h * 0.7)
-  s.closePath()
-  const g = extrudeShape(s, 0.008, 0.002)
+  s.moveTo(0.028, -0.2 * h)
+  s.lineTo(-L * 0.55, -0.26 * h)
+  s.quadraticCurveTo(-L * 0.9, -0.3 * h, -L - 0.012, -0.12 * h)
+  s.quadraticCurveTo(-L - 0.026, 0.0, -L - 0.022, 0.5 * h)
+  s.quadraticCurveTo(-L - 0.02, 0.66 * h, -L * 0.93, 0.66 * h)
+  s.lineTo(-L * 0.45, 0.42 * h)
+  s.lineTo(0.0, 0.2 * h)
+  s.quadraticCurveTo(0.036, 0.14 * h, 0.028, -0.2 * h)
+  const g = extrudeShape(s, 0.006, 0.0016)
   const m = mesh(g, M.carbonGloss, 'Wing_Endplate')
-  m.position.y = -h * 0.3
   const holder = new THREE.Group()
   holder.add(m)
-  holder.position.z = side
+  holder.position.z = typeof side === 'number' ? side + Math.sign(side) * 0.0 : side
   return holder
 }
 
@@ -566,7 +573,7 @@ export function roundLamp(r: number, M: Mats): THREE.Group {
   body.position.x = -0.035
   const rim = mesh(new THREE.TorusGeometry(r, 0.006, 10, 40), M.chrome, 'Lamp_Rim')
   rim.rotation.y = Math.PI / 2
-  const refl = mesh(new THREE.SphereGeometry(r * 0.94, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.chrome, 'Lamp_Reflector')
+  const refl = mesh(new THREE.SphereGeometry(r * 0.94, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.reflector, 'Lamp_Reflector')
   refl.rotation.z = Math.PI / 2
   refl.scale.set(0.5, 1, 1)
   refl.position.x = -0.03
