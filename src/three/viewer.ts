@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { buildCar, type BuiltCar } from './car'
+import { preloadWrapArts } from './livery'
+import { DriveController, type Telemetry } from './drive'
 import type { CarSpec } from './specs'
 import { canvas, groundTex } from './tex'
 
@@ -134,6 +136,7 @@ function contactShadowTex() {
 export interface ViewerCallbacks {
   onLoading?: (b: boolean) => void
   onBuilt?: (c: BuiltCar) => void
+  onTelemetry?: (t: Telemetry | null) => void
 }
 
 export class Viewer {
@@ -141,6 +144,7 @@ export class Viewer {
   scene = new THREE.Scene()
   camera: THREE.PerspectiveCamera
   controls: OrbitControls
+  drive: DriveController
   car: BuiltCar | null = null
   env: EnvId = 'studio'
   floor: THREE.Mesh
@@ -182,6 +186,7 @@ export class Viewer {
     this.controls.maxPolarAngle = Math.PI
     this.controls.autoRotateSpeed = 0.8
     this.pmrem = new THREE.PMREMGenerator(this.renderer)
+    this.drive = new DriveController(this.scene)
 
     this.key = new THREE.DirectionalLight(0xffffff, 2)
     this.key.castShadow = true
@@ -260,7 +265,7 @@ export class Viewer {
     this.scene.environment = this.envTex
     this.scene.environmentIntensity = d.envInt
     this.scene.background = new THREE.Color(d.bg)
-    this.scene.fog = d.fog ? new THREE.Fog(d.bg, d.fog[0], d.fog[1]) : null
+    this.scene.fog = this.drive.active ? new THREE.Fog(d.bg, 45, 220) : d.fog ? new THREE.Fog(d.bg, d.fog[0], d.fog[1]) : null
     this.renderer.toneMappingExposure = d.exposure
     this.key.color.setHex(d.key.color)
     this.key.intensity = d.key.i
@@ -319,10 +324,49 @@ export class Viewer {
     if (this.car) this.car.greenhouse.visible = !v
   }
 
+  setDriving(on: boolean) {
+    if (on === this.drive.active) return
+    if (on) {
+      this.tween = null
+      this.spin = false
+      this.controls.enabled = false
+      this.floor.visible = false
+      this.camera.far = 420
+      this.camera.updateProjectionMatrix()
+      this.drive.start(this.car)
+      this.setEnv(this.env)
+    } else {
+      this.drive.stop(this.car)
+      this.controls.enabled = true
+      this.floor.visible = true
+      this.contact.visible = true
+      this.contact.position.set(0, 0.003, 0)
+      this.contact.rotation.set(-Math.PI / 2, 0, 0)
+      this.camera.far = 200
+      this.setEnv(this.env)
+      this.setView('front34', true)
+      this.cb.onTelemetry?.(null)
+    }
+  }
+
+  setSuspensionOffset(meters: number) {
+    if (!this.car || this.drive.active) return
+    const dy = THREE.MathUtils.clamp(meters, -0.055, 0.075)
+    this.car.wheels.forEach((w, idx) => {
+      const restY = w.userData.restY ?? this.car!.spec.tire.R
+      w.position.y = restY - dy
+      if (this.car!.suspGroups[idx]) this.car!.suspGroups[idx].position.y = -dy * 0.6
+    })
+    this.car.root.position.y = dy
+    this.car.root.updateMatrixWorld(true)
+    this.car.paint.userData.uniforms.uCarInv.value.copy(this.car.root.matrixWorld).invert()
+  }
+
   async loadCar(spec: CarSpec) {
     const tk = ++this.token
     this.cb.onLoading?.(true)
-    await new Promise((r) => setTimeout(r, 40))
+    await preloadWrapArts()
+    await new Promise((r) => setTimeout(r, 30))
     if (this.car) {
       this.scene.remove(this.car.root)
       this.car.dispose()
@@ -342,7 +386,6 @@ export class Viewer {
         m.receiveShadow = true
       }
     })
-    // contact patch
     this.contact.scale.set(built.dims.length + 0.5, built.dims.width + 0.35, 1)
     this.contact.position.x = 0.0
     this.setXray(this.xray)
@@ -350,7 +393,11 @@ export class Viewer {
     this.applyWet()
     this.cb.onBuilt?.(built)
     this.cb.onLoading?.(false)
-    this.setView('front34', true)
+    if (this.drive.active) {
+      this.drive.start(built)
+    } else {
+      this.setView('front34', true)
+    }
   }
 
   setView(v: ViewId, instant = false) {
@@ -420,18 +467,23 @@ export class Viewer {
     this.raf = requestAnimationFrame(this.loop)
     if (this.paused) return
     const dt = Math.min(0.05, this.clock.getDelta())
-    if (this.tween) {
-      this.tween.t = Math.min(1, this.tween.t + dt / 1.1)
-      const e = this.tween.t < 0.5 ? 4 * this.tween.t ** 3 : 1 - Math.pow(-2 * this.tween.t + 2, 3) / 2
-      this.camera.position.lerpVectors(this.tween.fromP, this.tween.toP, e)
-      this.controls.target.lerpVectors(this.tween.fromT, this.tween.toT, e)
-      if (this.tween.t >= 1) this.tween = null
-    }
-    this.controls.autoRotate = this.spin
-    this.controls.update()
-    if (this.car) {
-      const w = this.car.wheels
-      if (this.spinWheels) w.forEach((g) => (g.userData.spin.rotation.z -= dt * 6))
+    if (this.drive.active && this.car) {
+      const tel = this.drive.update(dt, this.car, this.camera, this.key, this.contact)
+      this.cb.onTelemetry?.(tel)
+    } else {
+      if (this.tween) {
+        this.tween.t = Math.min(1, this.tween.t + dt / 1.1)
+        const e = this.tween.t < 0.5 ? 4 * this.tween.t ** 3 : 1 - Math.pow(-2 * this.tween.t + 2, 3) / 2
+        this.camera.position.lerpVectors(this.tween.fromP, this.tween.toP, e)
+        this.controls.target.lerpVectors(this.tween.fromT, this.tween.toT, e)
+        if (this.tween.t >= 1) this.tween = null
+      }
+      this.controls.autoRotate = this.spin
+      this.controls.update()
+      if (this.car) {
+        const w = this.car.wheels
+        if (this.spinWheels) w.forEach((g) => (g.userData.spin.rotation.z -= (g.userData.side ?? 1) * dt * 6))
+      }
     }
     if (this.rainOn) {
       const p = this.rain.geometry.attributes.position as THREE.BufferAttribute

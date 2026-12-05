@@ -367,70 +367,154 @@ export function sidewallTex(kind: TireKind, band: string, size: string, ratio: n
   const ctx = c.getContext('2d')!
   const cx = S / 2
   const R = S / 2
-  ctx.fillStyle = '#121212'
+  ctx.fillStyle = '#111214'
   ctx.fillRect(0, 0, S, S)
-  // concentric moulded ribs
-  for (let i = 0; i < 40; i++) {
-    const r = R * (ratio + 0.03 + i * 0.0062)
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(60,60,60,0.55)' : 'rgba(0,0,0,0.5)'
-    ctx.lineWidth = 2
+
+  // Radial vulcanized rubber micro-grain & subtle sidewall contour shading
+  const radG = ctx.createRadialGradient(cx, cx, R * ratio, cx, cx, R)
+  radG.addColorStop(0, '#090a0b')
+  radG.addColorStop(0.28, '#191a1d')
+  radG.addColorStop(0.62, '#222428')
+  radG.addColorStop(0.88, '#17181b')
+  radG.addColorStop(1, '#0d0e10')
+  ctx.fillStyle = radG
+  ctx.fillRect(0, 0, S, S)
+
+  // Serrated knurled rubber band (authentic motorsport mould texture)
+  const knurlR0 = R * (ratio + 0.055)
+  const knurlR1 = R * (ratio + 0.125)
+  ctx.strokeStyle = 'rgba(255,255,255,0.09)'
+  ctx.lineWidth = 2.2
+  for (let i = 0; i < 360; i++) {
+    const a = (i / 360) * Math.PI * 2
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.cos(a) * knurlR0, cx + Math.sin(a) * knurlR0)
+    ctx.lineTo(cx + Math.cos(a + 0.004) * knurlR1, cx + Math.sin(a + 0.004) * knurlR1)
+    ctx.stroke()
+  }
+
+  // Concentric moulded ribs
+  for (let i = 0; i < 36; i++) {
+    const r = R * (ratio + 0.03 + i * 0.0068)
+    ctx.strokeStyle = i % 4 === 0 ? 'rgba(85,88,94,0.55)' : 'rgba(0,0,0,0.55)'
+    ctx.lineWidth = i % 4 === 0 ? 3 : 1.8
     ctx.beginPath()
     ctx.arc(cx, cx, r, 0, Math.PI * 2)
     ctx.stroke()
   }
-  // colour identification band
-  ctx.lineWidth = R * 0.02
+
+  // Upper shoulder lug emboss ring
+  ctx.strokeStyle = 'rgba(55,58,64,0.65)'
+  ctx.lineWidth = R * 0.038
+  ctx.setLineDash([R * 0.055, R * 0.022])
+  ctx.beginPath()
+  ctx.arc(cx, cx, R * 0.945, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.setLineDash([])
+
+  // Twin colour compound identification arcs
+  ctx.lineWidth = R * 0.024
   ctx.strokeStyle = band
   ctx.beginPath()
-  ctx.arc(cx, cx, R * 0.735, 0.15, Math.PI * 0.95)
+  ctx.arc(cx, cx, R * 0.72, -Math.PI * 0.86, -Math.PI * 0.14)
   ctx.stroke()
   ctx.beginPath()
-  ctx.arc(cx, cx, R * 0.735, Math.PI * 1.15, Math.PI * 1.95)
+  ctx.arc(cx, cx, R * 0.72, Math.PI * 0.14, Math.PI * 0.86)
   ctx.stroke()
-  // lettering
-  ctx.fillStyle = '#d9d9d2'
+
+  // Thin white inner pin-ring
+  ctx.lineWidth = R * 0.006
+  ctx.strokeStyle = 'rgba(245,245,240,0.75)'
+  ctx.beginPath()
+  ctx.arc(cx, cx, R * 0.692, 0, Math.PI * 2)
+  ctx.stroke()
+
+  // Bold high-contrast raised white/colored motorsport tire stencil lettering
+  const brand =
+    kind === 'asphalt'
+      ? 'KAIRO  P-ZERO  WRC'
+      : kind === 'snow'
+        ? 'KAIRO  ICE-ZERO  RALLY'
+        : kind === 'mud'
+          ? 'KAIRO  MUD-TERRAIN  PRO'
+          : 'KAIRO  SCORPION  GRAVEL'
+  const sub =
+    kind === 'asphalt'
+      ? 'COMPETITION  TARMAC'
+      : kind === 'snow'
+        ? 'STUDDED  WINTER  SPEC'
+        : kind === 'mud'
+          ? 'EXTREME  OFF-ROAD  4X4'
+          : 'RALLY  STAGE  COMPOUND'
+
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.font = `bold ${R * 0.085}px "Arial Black", Arial, sans-serif`
-  arcText(ctx, kind === 'asphalt' ? 'KAIRO  S-TARMAC' : kind === 'snow' ? 'KAIRO  ICE-GRIP' : kind === 'mud' ? 'KAIRO  MUD-KING' : 'KAIRO  GRAVEL-X', cx, cx, R * 0.83, -Math.PI / 2, false)
-  ctx.font = `bold ${R * 0.045}px Arial, sans-serif`
-  ctx.fillStyle = '#bdbdb6'
-  arcText(ctx, size, cx, cx, R * 0.79, Math.PI / 2, true)
-  ctx.font = `${R * 0.028}px Arial, sans-serif`
-  arcText(ctx, 'TUBELESS · RALLY COMPETITION USE ONLY · MADE IN EU', cx, cx, R * 0.68, Math.PI * 0.12, false)
-  ctx.font = `${R * 0.03}px monospace`
-  arcText(ctx, 'DOT  4K2X  KRXE  3524', cx, cx, R * 0.675, Math.PI * 1.15, false)
-  // rotation arrow
-  ctx.save()
-  ctx.translate(cx + R * 0.86, cx)
-  ctx.rotate(Math.PI / 2)
-  ctx.fillStyle = '#cfcfc8'
-  ctx.beginPath()
-  ctx.moveTo(0, -R * 0.07)
-  ctx.lineTo(R * 0.02, 0)
-  ctx.lineTo(-R * 0.02, 0)
-  ctx.fill()
-  ctx.fillRect(-R * 0.007, 0, R * 0.014, R * 0.05)
-  ctx.restore()
-  // scuffs and wear
-  for (let i = 0; i < 90 * wear; i++) {
-    ctx.strokeStyle = `rgba(150,150,145,${0.05 + rnd() * 0.12})`
-    ctx.lineWidth = 0.8 + rnd() * 2
+
+  // Top bold stencil
+  ctx.font = `italic 900 ${R * 0.092}px "Arial Black", Impact, Arial, sans-serif`
+  ctx.fillStyle = '#f6f6f2'
+  arcText(ctx, brand, cx, cx, R * 0.825, -Math.PI / 2, false)
+
+  // Opposite bottom bold stencil so wheel always displays crisp lettering while spinning
+  ctx.fillStyle = band === '#111111' ? '#f6f6f2' : '#f6f6f2'
+  arcText(ctx, sub, cx, cx, R * 0.825, Math.PI / 2, true)
+
+  // Left & right sidewall size + FIA Rally spec markings
+  ctx.font = `900 ${R * 0.056}px "Arial Black", Arial, sans-serif`
+  ctx.fillStyle = band
+  arcText(ctx, size, cx, cx, R * 0.815, 0, false)
+  arcText(ctx, 'FIA  WRC', cx, cx, R * 0.815, Math.PI, false)
+
+  // Fine moulded technical markings
+  ctx.font = `bold ${R * 0.028}px Arial, sans-serif`
+  ctx.fillStyle = '#b8babf'
+  arcText(ctx, 'RADIAL  TUBELESS  ·  REINFORCED  SIDEWALL  ·  FOR  RALLY  COMPETITION', cx, cx, R * 0.655, -Math.PI / 2, false)
+  ctx.font = `bold ${R * 0.03}px monospace`
+  arcText(ctx, `DOT  4K2X  KRXE  4826  ·  ${size}  94W`, cx, cx, R * 0.655, Math.PI / 2, true)
+
+  // Scuffs and subtle stage dust
+  for (let i = 0; i < 65 * wear; i++) {
+    ctx.strokeStyle = `rgba(145,142,135,${0.04 + rnd() * 0.08})`
+    ctx.lineWidth = 1 + rnd() * 2
     const a = rnd() * Math.PI * 2
-    const r = R * (ratio + 0.05 + rnd() * (0.95 - ratio - 0.06))
+    const r = R * (ratio + 0.06 + rnd() * (0.94 - ratio - 0.07))
     ctx.beginPath()
-    ctx.arc(cx, cx, r, a, a + rnd() * 0.3)
+    ctx.arc(cx, cx, r, a, a + rnd() * 0.25)
     ctx.stroke()
   }
-  const img = ctx.getImageData(0, 0, S, S)
-  for (let i = 0; i < img.data.length; i += 4) {
-    const n = (rnd() - 0.5) * 12
-    img.data[i] += n
-    img.data[i + 1] += n
-    img.data[i + 2] += n
-  }
-  ctx.putImageData(img, 0, 0)
   return toTex(c, { aniso: 16 })
+}
+
+/** Deep black ribbed rubber/velour motorsport floor mat texture */
+export function floorMatTex(repeat: [number, number] = [3, 3], asBump = false) {
+  return memo(`floormat:${repeat}:${asBump}`, () => {
+    const S = 512
+    const c = canvas(S, S)
+    const g = c.getContext('2d')!
+    g.fillStyle = asBump ? '#505050' : '#0b0c0e'
+    g.fillRect(0, 0, S, S)
+    // Diagonal & longitudinal anti-slip rubber channels
+    for (let y = 0; y < S; y += 16) {
+      g.fillStyle = asBump ? '#b8b8b8' : '#14161a'
+      g.fillRect(0, y, S, 9)
+      g.fillStyle = asBump ? '#222222' : '#070809'
+      g.fillRect(0, y + 9, S, 7)
+    }
+    for (let x = 0; x < S; x += 64) {
+      g.fillStyle = asBump ? '#383838' : '#090a0c'
+      g.fillRect(x, 0, 5, S)
+    }
+    // Fine velour/rubber micro-pebble grain
+    const img = g.getImageData(0, 0, S, S)
+    for (let i = 0; i < img.data.length; i += 4) {
+      const n = (rnd() - 0.5) * (asBump ? 28 : 10)
+      img.data[i] = Math.max(0, Math.min(255, img.data[i] + n))
+      img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1] + n))
+      img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2] + n))
+    }
+    g.putImageData(img, 0, 0)
+    return toTex(c, { srgb: !asBump, repeat, aniso: 8 })
+  })
 }
 
 /** digital cluster / telemetry screens */

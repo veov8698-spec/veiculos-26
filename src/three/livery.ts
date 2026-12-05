@@ -1,6 +1,10 @@
 import * as THREE from 'three'
-import { canvas, rnd, toTex } from './tex'
+import { canvas, toTex } from './tex'
 import type { LiveryTextures } from './materials'
+import { SILHOUETTES, type SilhouetteId } from './silhouettes'
+import wrapBullUrl from './assets/wrap_bull.jpg'
+import wrapPumaUrl from './assets/wrap_puma.jpg'
+import wrapWolfUrl from './assets/wrap_wolf.jpg'
 
 export interface Livery {
   base: string
@@ -12,6 +16,8 @@ export interface Livery {
   number: string
   sponsors: string[]
   name: string
+  silhouette?: SilhouetteId
+  silhouetteColor?: string
 }
 
 export interface LiveryCtx {
@@ -25,148 +31,210 @@ export interface LiveryCtx {
 const H = 1.6
 const ZR = 1.25
 
+const wrapImgs: Record<'bull' | 'puma' | 'wolf', HTMLImageElement | null> = {
+  bull: null,
+  puma: null,
+  wolf: null,
+}
+let preloadPromise: Promise<void> | null = null
+
+export function preloadWrapArts(): Promise<void> {
+  if (preloadPromise) return preloadPromise
+  const loadOne = (key: 'bull' | 'puma' | 'wolf', url: string) =>
+    new Promise<void>((resolve) => {
+      const img = new Image()
+      img.onload = () => {
+        wrapImgs[key] = img
+        resolve()
+      }
+      img.onerror = () => resolve()
+      img.src = url
+    })
+  preloadPromise = Promise.all([
+    loadOne('bull', wrapBullUrl),
+    loadOne('puma', wrapPumaUrl),
+    loadOne('wolf', wrapWolfUrl),
+  ]).then(() => undefined)
+  return preloadPromise
+}
+
+function isLightHex(hex: string) {
+  const c = new THREE.Color(hex)
+  const hsl = { h: 0, s: 0, l: 0 }
+  c.getHSL(hsl)
+  return hsl.l > 0.55
+}
+
+/** Draws an authentic SVG motorsport silhouette via Path2D with crisp outline */
+function drawSilhouette(
+  ctx: CanvasRenderingContext2D,
+  id: SilhouetteId | undefined,
+  cx: number,
+  cy: number,
+  sizePx: number,
+  fill: string,
+  outline: string,
+  flipX = false,
+  rot = 0,
+  alpha = 1,
+) {
+  if (!id || !SILHOUETTES[id]) return
+  const def = SILHOUETTES[id]
+  const scale = sizePx / def.vb
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.translate(cx, cy)
+  if (rot) ctx.rotate(rot)
+  ctx.scale(flipX ? -scale : scale, scale)
+  ctx.translate(-def.vb / 2, -def.vb / 2)
+  for (const d of def.paths) {
+    const p = new Path2D(d)
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = Math.max(14, def.vb * 0.038)
+    ctx.strokeStyle = outline
+    ctx.stroke(p)
+    ctx.fillStyle = fill
+    ctx.fill(p)
+  }
+  ctx.restore()
+}
+
+/** Picks Nano Banana AI wrap art + CSS filter per car pattern so all 10 vehicles get bespoke AI wrap artwork */
+function getArtConfig(pattern: number): { key: 'bull' | 'puma' | 'wolf'; filter: string; alpha: number; cropHalf?: boolean; skipExtraSil?: boolean } {
+  switch (pattern) {
+    case 0: // Hatch — Raging Bull AI Artwork directly!
+      return { key: 'bull', filter: 'contrast(1.08) saturate(1.15)', alpha: 1.0, skipExtraSil: true }
+    case 1: // Sedan — Crimson/Ruby Storm + Eagle
+      return { key: 'puma', filter: 'hue-rotate(115deg) saturate(1.25) brightness(0.95)', alpha: 0.72 }
+    case 2: // Turbo AWD — Arctic Wolf AI Artwork (top-left quadrant hero wolf!)
+      return { key: 'wolf', filter: 'contrast(1.08)', alpha: 0.96, cropHalf: true, skipExtraSil: true }
+    case 3: // Coupe — Magma Orange Lightning + Bengal Tiger
+      return { key: 'puma', filter: 'hue-rotate(150deg) saturate(1.4) contrast(1.1)', alpha: 0.78 }
+    case 4: // Classic Group A — Royal Blue & Gold Storm + Lion
+      return { key: 'puma', filter: 'hue-rotate(-25deg) saturate(0.85) brightness(0.85)', alpha: 0.55 }
+    case 5: // Widebody — Acid Venom Lime Lightning + Cobra
+      return { key: 'puma', filter: 'hue-rotate(215deg) saturate(1.45) contrast(1.15)', alpha: 0.88 }
+    case 6: // Gravel — Desert Gold Storm + Scorpion
+      return { key: 'puma', filter: 'hue-rotate(175deg) saturate(1.3) brightness(1.05)', alpha: 0.52 }
+    case 7: // Asphalt — Raw M-Sport Ford Puma Rally1 Electric Violet/Teal/Magenta Lightning!
+      return { key: 'puma', filter: 'contrast(1.08) saturate(1.15)', alpha: 0.96 }
+    case 8: // Mountain — Alpine Emerald Storm + Bighorn Ram
+      return { key: 'puma', filter: 'hue-rotate(255deg) saturate(0.95) brightness(0.8)', alpha: 0.62 }
+    default: // Prototype — Cyber Dragon Hyper-Neon Wrap
+      return { key: 'puma', filter: 'hue-rotate(20deg) saturate(1.35) contrast(1.12)', alpha: 0.92 }
+  }
+}
+
 export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
   const xmin = -c.L / 2 - 0.15
   const range = c.L + 0.3
-  // ---------------- SIDE -----------------
-  const W = 4096,
-    HP = 2048
-  const side = canvas(W, HP)
-  const g = side.getContext('2d')!
-  const ppm = W / range
-  const px = (x: number) => (x - xmin) * ppm
-  const py = (y: number) => HP - (y / H) * HP
-  g.fillStyle = l.base
-  g.fillRect(0, 0, W, HP)
-  const poly = (pts: [number, number][], col: string) => {
-    g.fillStyle = col
-    g.beginPath()
-    pts.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y)) : g.moveTo(px(x), py(y))))
-    g.closePath()
-    g.fill()
-  }
   const f = c.L / 2
   const r = -c.L / 2
   const b = c.beltY
-  const txt = (s: string, x: number, y: number, size: number, col: string, align: CanvasTextAlign = 'center', ital = true, stroke?: string) => {
-    g.save()
-    g.translate(px(x), py(y))
-    g.font = `${ital ? 'italic ' : ''}900 ${size * ppm}px "Arial Black", Impact, Arial, sans-serif`
-    g.textAlign = align
-    g.textBaseline = 'middle'
-    if (stroke) {
-      g.lineWidth = size * ppm * 0.09
-      g.strokeStyle = stroke
-      g.strokeText(s, 0, 0)
+  const lightBase = isLightHex(l.base)
+  const silOutline = lightBase ? '#ffffff' : '#05070b'
+  const silCol = l.silhouetteColor ?? l.a1
+  const artCfg = getArtConfig(l.pattern)
+  const artImg = wrapImgs[artCfg.key]
+
+  const renderSide = (leftSide: boolean) => {
+    const W = 4096,
+      HP = 2048
+    const side = canvas(W, HP)
+    const g = side.getContext('2d')!
+    const ppm = W / range
+    const px = (x: number) => (x - xmin) * ppm
+    const py = (y: number) => HP - (y / H) * HP
+    g.fillStyle = l.base
+    g.fillRect(0, 0, W, HP)
+
+    const poly = (pts: [number, number][], col: string) => {
+      g.fillStyle = col
+      g.beginPath()
+      pts.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y)) : g.moveTo(px(x), py(y))))
+      g.closePath()
+      g.fill()
     }
-    g.fillStyle = col
-    g.fillText(s, 0, 0)
+
+    const txt = (s: string, x: number, y: number, size: number, col: string, ital = true, stroke?: string) => {
+      g.save()
+      g.translate(px(x), py(y))
+      if (leftSide) g.scale(-1, 1)
+      g.font = `${ital ? 'italic ' : ''}900 ${size * ppm}px "Arial Black", Impact, Arial, sans-serif`
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      if (stroke) {
+        g.lineWidth = size * ppm * 0.12
+        g.strokeStyle = stroke
+        g.strokeText(s, 0, 0)
+      }
+      g.fillStyle = col
+      g.fillText(s, 0, 0)
+      g.restore()
+    }
+
+    // 1) Composite Nano Banana Pro AI Wrap Artwork across the car flank!
+    if (artImg) {
+      g.save()
+      g.globalAlpha = artCfg.alpha
+      g.filter = artCfg.filter
+      const sw = artCfg.cropHalf ? artImg.width / 2 : artImg.width
+      const sh = artCfg.cropHalf ? artImg.height / 2 : artImg.height
+      // Map across car body height (y = 0.08m to 1.38m) and full car length (r to f)
+      const dstX = px(r - 0.05)
+      const dstW = px(f + 0.05) - dstX
+      const dstY = py(1.42)
+      const dstH = py(0.04) - dstY
+      g.drawImage(artImg, 0, 0, sw, sh, dstX, dstY, dstW, dstH)
+      g.restore()
+    } else {
+      // Fallback geometric base if rendered before preload finishes
+      poly([[r, 0], [f, 0], [f, 0.28], [r, 0.28]], l.dark)
+      poly([[r, 0.28], [r + 2.2, 0.28], [r + 3.1, b + 0.3], [r, b + 0.3]], l.a1)
+    }
+
+    // 2) Sharp lower carbon rocker sill accent + racing belt pinstripe
+    poly([[r, 0], [f, 0], [f, 0.18], [r, 0.2]], l.dark)
+    poly([[r, 0.19], [f, 0.17], [f, 0.205], [r, 0.225]], l.a2)
+
+    // 3) Hero SVG animal silhouette for patterns whose AI wrap is lightning/camo (Bull & Wolf already have full AI beasts!)
+    if (!artCfg.skipExtraSil || !artImg) {
+      const silX = r + c.L * 0.31
+      const silY = Math.min(0.62, b * 0.64)
+      drawSilhouette(g, l.silhouette, px(silX), py(silY), 0.72 * ppm, silCol, silOutline, false, -0.04, 0.96)
+    }
+
+    // 4) FIA / WRC Competition Door Number Panel (positioned forward on front door so flank art shines clearly!)
+    const nx = Math.min(f - 1.08, c.doorX + 0.34)
+    const ny = b - 0.27
+    const pw = 0.4 * ppm,
+      ph = 0.35 * ppm
+    g.save()
+    g.translate(px(nx), py(ny))
+    g.transform(1, 0, -0.14, 1, 0, 0)
+    g.fillStyle = '#f7f7f4'
+    g.fillRect(-pw / 2, -ph / 2, pw, ph)
+    g.fillStyle = l.a1
+    g.fillRect(-pw / 2, -ph / 2, pw, ph * 0.25)
+    g.lineWidth = 0.01 * ppm
+    g.strokeStyle = '#0a0b0e'
+    g.strokeRect(-pw / 2, -ph / 2, pw, ph)
     g.restore()
+    txt('FIA RALLY1', nx + 0.015, ny + 0.13, 0.042, '#ffffff', false)
+    txt(l.number, nx - 0.01, ny - 0.035, l.number.length > 2 ? 0.155 : 0.2, '#0a0b0e', false)
+
+    // 5) Crisp High-Contrast Motorsport Sponsor Decals
+    txt(l.sponsors[0], f - 0.56, 0.44, 0.088, '#ffffff', true, '#06080c')
+    txt(l.sponsors[1], r + 0.62, b - 0.06, 0.082, '#ffc400', true, '#06080c')
+    txt(l.name, (r + f) * 0.5 - 0.1, 0.12, 0.052, '#ffffff', true, '#06080c')
+
+    return side
   }
 
-  switch (l.pattern) {
-    case 0: // angular blue/white GR-like
-      poly([[r, 0], [r + 1.5, 0], [r + 2.7, 0.62], [r + 2.1, b + 0.2], [r, b + 0.2]], l.a1)
-      poly([[r + 1.4, 0], [r + 3.2, 0], [r + 3.9, 0.55], [r + 2.8, 0.58]], l.a2)
-      poly([[f - 1.4, 0.2], [f, 0.34], [f, b + 0.3], [f - 0.7, b + 0.3]], l.a1)
-      poly([[f - 2.2, 0.45], [f - 1.0, 0.3], [f - 0.4, 0.8], [f - 1.5, 0.8]], l.a2)
-      break
-    case 1: // twin stripes + dark skirts
-      poly([[r, b - 0.02], [f, b + 0.06], [f, b + 0.16], [r, b + 0.08]], l.a1)
-      poly([[r, b - 0.14], [f, b - 0.07], [f, b - 0.03], [r, b - 0.1]], l.a2)
-      poly([[r, 0], [f, 0], [f, 0.34], [r, 0.34]], l.dark)
-      break
-    case 2: // fade shards
-      for (let i = 0; i < 16; i++) {
-        const x0 = r + (i / 16) * c.L * 0.95
-        poly([[x0, 0.2], [x0 + 0.5, 0.2], [x0 + 0.9, b + 0.3], [x0 + 0.35, b + 0.3]], i % 2 ? l.a1 : l.a2)
-      }
-      poly([[r, 0], [f, 0], [f, 0.3], [r, 0.3]], l.dark)
-      break
-    case 3: // split diagonal two-tone
-      poly([[r, 0], [f, 0], [f, 0.55], [r, 0.9]], l.dark)
-      poly([[r, 0.9], [f, 0.55], [f, 0.62], [r, 0.97]], l.a1)
-      poly([[r + 0.6, 0.97], [r + 1.1, 0.97], [r + 0.5, 1.15], [r, 1.15]], l.a2)
-      break
-    case 4: // 90s horizontal tri-stripe
-      poly([[r, 0.52], [f, 0.52], [f, 0.66], [r, 0.66]], l.a1)
-      poly([[r, 0.7], [f, 0.7], [f, 0.78], [r, 0.78]], l.a2)
-      poly([[r, 0.82], [f, 0.82], [f, 0.9], [r, 0.9]], l.a3)
-      poly([[r, 0], [f, 0], [f, 0.38], [r, 0.38]], l.dark)
-      break
-    case 5: // neon geometry on black
-      poly([[r, 0.3], [r + 1.8, 0.3], [r + 2.8, b + 0.25], [r, b + 0.25]], l.a1)
-      poly([[f - 1.2, 0.3], [f, 0.3], [f, 1.2], [f - 0.6, 1.2]], l.a1)
-      poly([[r + 1.9, 0.3], [r + 2.3, 0.3], [r + 3.3, b + 0.25], [r + 2.9, b + 0.25]], l.a2)
-      for (let i = 0; i < 9; i++) poly([[f - 3 + i * 0.22, 0.12], [f - 2.9 + i * 0.22, 0.12], [f - 2.6 + i * 0.22, 0.34], [f - 2.7 + i * 0.22, 0.34]], l.a2)
-      break
-    case 6: // dirt camo bands
-      for (let i = 0; i < 26; i++) {
-        const x0 = r + rnd() * c.L
-        const y0 = 0.25 + rnd() * 0.6
-        poly([[x0, y0], [x0 + 0.5 + rnd() * 0.7, y0 + 0.1], [x0 + 0.4 + rnd() * 0.5, y0 + 0.28 + rnd() * 0.2], [x0 - 0.1, y0 + 0.2]], l.dark)
-      }
-      poly([[r, 0], [f, 0], [f, 0.3], [r, 0.3]], l.dark)
-      poly([[r, b - 0.12], [f, b - 0.12], [f, b - 0.02], [r, b - 0.02]], l.a1)
-      break
-    case 7: // tarmac slashes
-      poly([[r, 0], [f, 0], [f, 0.3], [r, 0.3]], l.dark)
-      for (let i = 0; i < 5; i++) poly([[r + 0.6 + i * 0.95, 0.3], [r + 0.95 + i * 0.95, 0.3], [r + 1.7 + i * 0.95, b + 0.12], [r + 1.35 + i * 0.95, b + 0.12]], i % 2 ? l.a2 : l.a1)
-      break
-    case 8: // mountain vertical bands + snow-white lower
-      poly([[r, 0], [f, 0], [f, 0.34], [r, 0.34]], l.a3)
-      for (let i = 0; i < 7; i++) poly([[r + i * 0.7, 0.34], [r + i * 0.7 + 0.28, 0.34], [r + i * 0.7 + 0.66, b + 0.2], [r + i * 0.7 + 0.38, b + 0.2]], l.a1)
-      poly([[r, b + 0.12], [f, b + 0.12], [f, b + 0.2], [r, b + 0.2]], l.a2)
-      break
-    default: // prototype gradient flame
-      poly([[r, 0.1], [r + 2.5, 0.1], [r + 1.6, b + 0.4], [r, b + 0.5]], l.a1)
-      poly([[r, 0.1], [r + 1.7, 0.1], [r + 0.9, b + 0.32], [r, b + 0.4]], l.a2)
-      poly([[f - 1.8, 0.1], [f, 0.1], [f, 0.9], [f - 0.9, 0.55]], l.a1)
-      poly([[r + 1.8, 0.0], [f, 0.0], [f, 0.2], [r + 1.4, 0.2]], l.dark)
-  }
+  const sideR = renderSide(false)
+  const sideL = renderSide(true)
 
-  // number roundel + sponsors
-  const nx = c.doorX
-  const ny = b - 0.26
-  g.fillStyle = '#f5f5f0'
-  g.beginPath()
-  g.arc(px(nx), py(ny), 0.2 * ppm, 0, 7)
-  g.fill()
-  g.lineWidth = 0.012 * ppm
-  g.strokeStyle = '#0c0c0c'
-  g.stroke()
-  txt(l.number, nx, ny - 0.005, 0.24, '#0c0c0c', 'center', false)
-  const dark = l.base.toLowerCase() === '#f4f4f1' || l.base.toLowerCase() === '#ffffff' || l.base === '#e9ebef'
-  const tc = dark ? '#101216' : '#f3f3ef'
-  txt(l.sponsors[0], nx + 0.62, ny + 0.03, 0.15, tc, 'left')
-  txt(l.sponsors[1], r + 1.15, b - 0.15, 0.12, tc, 'left')
-  txt(l.sponsors[2], f - 0.75, b - 0.22, 0.08, tc, 'center')
-  txt(l.name, nx - 0.85, 0.46, 0.05, '#e8e8e8', 'center', false)
-  g.fillStyle = 'rgba(0,0,0,0.18)'
-  g.fillRect(px(r), py(0.05), (f - r) * ppm, 0.05 * ppm)
-  // number on rear quarter
-  txt(l.number, r + 0.5, b - 0.05, 0.2, tc, 'center', true)
-  // sponsor stickers
-  const stickers = ['#e8142a', '#1d6bd8', '#f2c200', '#22a05a', '#111']
-  for (let i = 0; i < 7; i++) {
-    const sx = r + 0.9 + i * ((c.L - 1.8) / 7)
-    g.fillStyle = stickers[i % stickers.length]
-    g.fillRect(px(sx), py(0.5), 0.2 * ppm, 0.07 * ppm)
-    txt(l.sponsors[(i + 1) % l.sponsors.length].split(' ')[0], sx + 0.1, 0.465, 0.04, '#fff', 'center', false)
-  }
-  // paint microscratches
-  for (let i = 0; i < 140; i++) {
-    g.strokeStyle = `rgba(255,255,255,${0.02 + rnd() * 0.05})`
-    g.lineWidth = 1 + rnd()
-    const x = rnd() * W,
-      y = rnd() * HP
-    g.beginPath()
-    g.moveTo(x, y)
-    g.lineTo(x + (rnd() - 0.5) * 150, y + (rnd() - 0.5) * 30)
-    g.stroke()
-  }
-
-  // ---------------- TOP ------------------
+  // ---------------- TOP (HOOD & ROOF) ------------------
   const TW = 2048,
     TH = 1024
   const top = canvas(TW, TH)
@@ -176,6 +244,17 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
   const tz = (z: number) => ((z + ZR) / (2 * ZR)) * TH
   t.fillStyle = l.base
   t.fillRect(0, 0, TW, TH)
+
+  if (artImg) {
+    t.save()
+    t.globalAlpha = Math.min(0.88, artCfg.alpha)
+    t.filter = artCfg.filter
+    const sw = artCfg.cropHalf ? artImg.width / 2 : artImg.width
+    const sh = artCfg.cropHalf ? artImg.height / 2 : artImg.height
+    t.drawImage(artImg, 0, 0, sw, sh, 0, 0, TW, TH)
+    t.restore()
+  }
+
   const tpoly = (pts: [number, number][], col: string) => {
     t.fillStyle = col
     t.beginPath()
@@ -183,30 +262,37 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     t.closePath()
     t.fill()
   }
-  const stripeA = [0, 1, 2, 4, 7, 9].includes(l.pattern)
-  if (stripeA) {
-    tpoly([[r, -0.3], [f, -0.3], [f, 0.3], [r, 0.3]], l.a1)
-    tpoly([[r, -0.36], [f, -0.36], [f, -0.31], [r, -0.31]], l.a2)
-    tpoly([[r, 0.31], [f, 0.31], [f, 0.36], [r, 0.36]], l.a2)
-  }
-  if (l.pattern === 3 || l.pattern === 5) tpoly([[r, -ZR], [r + c.L * 0.5, -ZR], [r + c.L * 0.3, ZR], [r, ZR]], l.dark)
-  if (l.pattern === 6 || l.pattern === 8) for (let i = 0; i < 18; i++) tpoly([[r + rnd() * c.L, -1 + rnd() * 2], [r + rnd() * c.L, -1 + rnd() * 2], [r + rnd() * c.L, -1 + rnd() * 2]], l.pattern === 6 ? l.dark : l.a1)
-  // anti-glare matt hood panel
-  tpoly([[f - 1.25, -0.8], [f - 0.15, -0.72], [f - 0.15, 0.72], [f - 1.25, 0.8]], '#111214')
-  t.fillStyle = '#f5f5f0'
-  t.beginPath()
-  t.arc(tx(0.15), tz(0), 0.26 * tpm, 0, 7)
-  t.fill()
-  t.fillStyle = '#0c0c0c'
-  t.font = `900 ${0.3 * tpm}px "Arial Black", Arial`
+  // Matte carbon/black anti-glare hood center wedge + silhouette crest
+  tpoly([[f - 1.28, -0.64], [f - 0.18, -0.48], [f - 0.18, 0.48], [f - 1.28, 0.64]], 'rgba(12,14,18,0.88)')
+  drawSilhouette(t, l.silhouette, tx(f - 0.72), tz(0), 0.68 * tpm, silCol, '#ffffff', false, 0, 0.96)
+
+  // Roof FIA number square
+  t.save()
+  t.translate(tx(-0.24), tz(0))
+  t.fillStyle = '#f7f7f4'
+  t.fillRect(-0.26 * tpm, -0.3 * tpm, 0.52 * tpm, 0.6 * tpm)
+  t.lineWidth = 0.014 * tpm
+  t.strokeStyle = '#0c0d10'
+  t.strokeRect(-0.26 * tpm, -0.3 * tpm, 0.52 * tpm, 0.6 * tpm)
+  t.rotate(-Math.PI / 2)
+  t.fillStyle = '#0c0d10'
+  t.font = `900 ${0.26 * tpm}px "Arial Black", Arial`
   t.textAlign = 'center'
   t.textBaseline = 'middle'
-  t.fillText(l.number, tx(0.15), tz(0.02))
-  t.fillStyle = '#ddd'
-  t.font = `900 ${0.1 * tpm}px "Arial Black", Arial`
-  t.fillText(l.sponsors[0], tx(f - 0.7), tz(0))
+  t.fillText(l.number, 0, 0)
+  t.restore()
 
-  // ---------------- FRONT / REAR ------------------
+  t.save()
+  t.translate(tx(f - 0.24), tz(0))
+  t.rotate(-Math.PI / 2)
+  t.fillStyle = '#ffffff'
+  t.font = `italic 900 ${0.095 * tpm}px "Arial Black", Arial`
+  t.textAlign = 'center'
+  t.textBaseline = 'middle'
+  t.fillText(l.sponsors[0], 0, 0)
+  t.restore()
+
+  // ---------------- FRONT & REAR WRAP ------------------
   const FW = 2048,
     FH = 1024
   const front = canvas(FW, FH)
@@ -215,6 +301,18 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
   const fy = (y: number) => FH - (y / H) * FH
   fc.fillStyle = l.base
   fc.fillRect(0, 0, FW, FH)
+
+  // Apply AI storm/lightning wrap onto front & rear fascias too (just like the M-Sport Puma Rally1 rear tailgate!)
+  if (artImg) {
+    fc.save()
+    fc.globalAlpha = Math.min(0.85, artCfg.alpha)
+    fc.filter = artCfg.filter
+    const sw = artCfg.cropHalf ? artImg.width / 2 : artImg.width
+    const sh = artCfg.cropHalf ? artImg.height / 2 : artImg.height
+    fc.drawImage(artImg, 0, 0, sw, sh, 0, 0, FW, FH)
+    fc.restore()
+  }
+
   const fpoly = (pts: [number, number][], col: string) => {
     fc.fillStyle = col
     fc.beginPath()
@@ -223,16 +321,8 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     fc.fill()
   }
   fpoly([[-ZR, 0], [ZR, 0], [ZR, 0.24], [-ZR, 0.24]], l.dark)
-  if (stripeA) {
-    fpoly([[-0.3, 0.3], [0.3, 0.3], [0.3, 1.4], [-0.3, 1.4]], l.a1)
-  }
-  fpoly([[-ZR, 0.24], [ZR, 0.24], [ZR, 0.3], [-ZR, 0.3]], l.a2)
-  fpoly([[-0.9, 0.52], [-0.5, 0.58], [0.5, 0.58], [0.9, 0.52], [0.9, 0.46], [-0.9, 0.46]], l.a1)
-  fc.fillStyle = '#e8e8e8'
-  fc.font = `900 ${0.07 * (FW / (2 * ZR))}px "Arial Black", Arial`
-  fc.textAlign = 'center'
-  fc.fillText(l.sponsors[1], fz(0), fy(0.12))
+  fpoly([[-ZR, 0.24], [ZR, 0.24], [ZR, 0.275], [-ZR, 0.275]], l.a2)
 
   const mk = (cv: HTMLCanvasElement) => toTex(cv, { aniso: 16 })
-  return { side: mk(side), top: mk(top), front: mk(front), box: new THREE.Vector4(xmin, range, H, ZR) }
+  return { side: mk(sideR), sideL: mk(sideL), top: mk(top), front: mk(front), box: new THREE.Vector4(xmin, range, H, ZR) }
 }

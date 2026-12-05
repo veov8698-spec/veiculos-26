@@ -87,13 +87,47 @@ export function loft(xs: number[], rings: P2[][], crease = Math.PI / 4.2): THREE
       cy += pos[(ri * m + j) * 3 + 1]
       cz += pos[(ri * m + j) * 3 + 2]
     }
-    const ci = pos.length / 3
-    pos.push(cx / m, cy / m, cz / m)
+    cx /= m
+    cy /= m
+    cz /= m
+    // Multi-ring radial cap (8 concentric rings) so sculpted 3D front/rear deformations never chord across concave bays!
+    const K = 8
+    const centerIdx = pos.length / 3
+    pos.push(cx, cy, cz)
+    const ringStart: number[] = []
+    for (let k = 1; k < K; k++) {
+      const t = k / K
+      ringStart.push(pos.length / 3)
+      for (let j = 0; j < m; j++) {
+        const px = pos[(ri * m + j) * 3]
+        const py = pos[(ri * m + j) * 3 + 1]
+        const pz = pos[(ri * m + j) * 3 + 2]
+        pos.push(cx + (px - cx) * t, cy + (py - cy) * t, cz + (pz - cz) * t)
+      }
+    }
+    ringStart.push(ri * m) // outer perimeter ring k = K
+
+    // Inner fan (center to ring 1)
+    const r0 = ringStart[0]
     for (let j = 0; j < m; j++) {
-      const a = ri * m + j
-      const b = ri * m + ((j + 1) % m)
-      if (flip) idx.push(ci, b, a)
-      else idx.push(ci, a, b)
+      const a = r0 + j
+      const b = r0 + ((j + 1) % m)
+      if (flip) idx.push(centerIdx, b, a)
+      else idx.push(centerIdx, a, b)
+    }
+    // Concentric quad strips (ring 1 .. K)
+    for (let k = 0; k < K - 1; k++) {
+      const s0 = ringStart[k]
+      const s1 = ringStart[k + 1]
+      for (let j = 0; j < m; j++) {
+        const j2 = (j + 1) % m
+        const a = s0 + j,
+          b = s0 + j2,
+          c = s1 + j2,
+          d = s1 + j
+        if (flip) idx.push(a, b, c, a, c, d)
+        else idx.push(a, d, c, a, c, b)
+      }
     }
   }
   cap(0, true)

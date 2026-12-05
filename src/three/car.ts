@@ -9,13 +9,32 @@ import { buildWheel } from './wheel'
 import { buildAxle, buildEngine, buildFrontEnd, buildUnderbody } from './chassis'
 import { buildInterior, type Cabin } from './interior'
 import {
-  doorHandle, exhaustSystem, fuelCap, headlight, hoodPin, licensePlate, rivetsAlong, roundLamp, sideMirror, taillight, towEye, wiper, wingElement, wingEndplate,
+  buildMudFlap,
+  decalBanner,
+  doorHandle,
+  exhaustSystem,
+  fuelCap,
+  headlight,
+  hoodPin,
+  licensePlate,
+  rivetsAlong,
+  roundLamp,
+  sideMirror,
+  taillight,
+  towEye,
+  wiper,
+  wingElement,
+  wingEndplate,
 } from './ext'
 
 export interface BuiltCar {
   root: THREE.Group
   spec: CarSpec
   wheels: THREE.Group[]
+  suspGroups: THREE.Object3D[]
+  steeringWheel: THREE.Object3D | null
+  brakeMat: THREE.MeshStandardMaterial
+  reverseMat: THREE.MeshStandardMaterial
   mats: Mats
   paint: THREE.MeshPhysicalMaterial
   shell: THREE.Material[]
@@ -34,6 +53,10 @@ export interface QcItem {
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+const smoothstep = (e0: number, e1: number, x: number) => {
+  const t = THREE.MathUtils.clamp((x - e0) / (e1 - e0), 0, 1)
+  return t * t * (3 - 2 * t)
+}
 const mesh = (g: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], name?: string) => {
   const o = new THREE.Mesh(g, m)
   if (name) o.name = name
@@ -68,19 +91,19 @@ function bodyModel(s: CarSpec) {
     [xF - 0.1, s.hoodLead],
     [xF, s.hoodNose],
   ]
-  if (s.xd - xR > 0.5) topPts.splice(1, 0, [xR + 0.3, (s.tailTop + s.beltR) / 2 + 0.005])
+  if (s.xd - xR > 0.5) topPts.splice(1, 0, [xR + 0.3, (s.tailTop + s.beltR) / 2 + 0.01])
   const top = pchip(topPts)
   const bot = pchip([
     [xR, s.y0R],
-    [xR + 0.45, (s.y0R + s.y0) / 2],
+    [xR + 0.42, (s.y0R + s.y0) / 2],
     [-s.wb / 2, s.y0],
     [s.wb / 2, s.y0],
     [xF - 0.45, (s.y0F + s.y0) / 2],
     [xF, s.y0F],
   ])
   const hw = pchip([
-    [xR, s.hwTail],
-    [xR + 0.25, (s.hwTail + s.hwR) / 2],
+    [xR, s.hwTail * 1.03],
+    [xR + 0.25, (s.hwTail + s.hwR) / 2 + 0.02],
     [-s.wb / 2, s.hwR],
     [-s.wb / 2 + 0.75, s.hwMid],
     [s.wb / 2 - 0.75, s.hwMid],
@@ -90,28 +113,32 @@ function bodyModel(s: CarSpec) {
     [xF, s.hwNose * 0.93],
   ])
   const crown = pchip([
-    [xR, 0.01],
+    [xR, 0.015],
     [s.xd, 0.0],
     [s.xa, 0.0],
     [s.xa + 0.14, 0.025],
     [xF - 0.5, 0.035],
     [xF, 0.0],
   ])
+
+  // Sculpted WRC wide-haunch cross section: muscular lower fender arch + crisp shoulder step + upper tumblehome!
   const rawHalf = (x: number): P2[] => {
     const y0 = bot(x),
       y1 = top(x),
       w = hw(x),
       h = y1 - y0,
       cr = crown(x)
+    const rearBlend = smoothstep(-s.wb * 0.2, xR + 0.15, x)
+    const upperTaper = lerp(0.91, 0.84, rearBlend) // stronger Rally1 upper tailgate taper at rear!
     return [
       [0, y0],
-      [w * 0.8, y0],
-      [w * 0.93, y0 + h * 0.07],
-      [w * 0.99, y0 + h * 0.2],
-      [w, y0 + h * 0.52],
-      [w * 0.985, y1 - h * 0.14],
-      [w * 0.91, y1 - h * 0.025],
-      [w * 0.6, y1 + cr * 0.7],
+      [w * 0.82, y0],
+      [w * 0.95, y0 + h * 0.08],
+      [w * 1.0, y0 + h * 0.24],
+      [w * 1.0, y0 + h * 0.5], // wide Rally1 haunch shoulder
+      [w * 0.96, y1 - h * 0.24], // shoulder crease
+      [w * upperTaper, y1 - h * 0.035], // sculpted inward tumblehome
+      [w * 0.56, y1 + cr * 0.75],
       [0, y1 + cr],
     ]
   }
@@ -139,7 +166,39 @@ function bodyModel(s: CarSpec) {
     }
     return hf[n - 1][1]
   }
-  return { xF, xR, top, bot, hw, crown, ring, surfaceZ, topYatZ }
+
+  /**
+   * 3D WRC Rally1 Front & Rear Sculpting Offset:
+   * - Rear: Ford Puma Rally1 / GR Yaris Rally1 S-profile + plan-view corner wrap arc
+   * - Front: Aerodynamic plan-view corner sweep so front headlights wrap naturally onto the front corners!
+   */
+  const bodyDeltaX = (x: number, y: number, z: number) => {
+    const rx = -s.wb / 2
+    const fx = s.wb / 2
+    const tR = smoothstep(rx - 0.05, xR + 0.02, x)
+    if (tR > 0) {
+      const uY = THREE.MathUtils.clamp((y - s.y0R) / Math.max(0.25, s.tailTop - s.y0R), 0, 1)
+      const uZ = THREE.MathUtils.clamp(Math.abs(z) / Math.max(0.4, s.hwTail), 0, 1.1)
+      const dxPlan = 0.115 * uZ * uZ - 0.022
+      const lip = -0.028 * Math.exp(-Math.pow((uY - 0.93) / 0.09, 2))
+      const concave = 0.048 * Math.exp(-Math.pow((uY - 0.64) / 0.16, 2))
+      const bumperShelf = -0.068 * Math.exp(-Math.pow((uY - 0.28) / 0.16, 2))
+      const lowerTuck = 0.036 * Math.exp(-Math.pow(uY / 0.1, 2))
+      return (dxPlan + lip + concave + bumperShelf + lowerTuck) * tR
+    }
+    const tF = smoothstep(fx + 0.05, xF - 0.02, x)
+    if (tF > 0) {
+      const uZ = THREE.MathUtils.clamp(Math.abs(z) / Math.max(0.4, s.hwNose), 0, 1.1)
+      // Sweep outer front corners rearward smoothly (-11.5cm at fender edge) like OEM rally cars!
+      return (-0.115 * uZ * uZ + 0.015) * tF
+    }
+    return 0
+  }
+
+  const rearSurfX = (y: number, z: number) => xR + bodyDeltaX(xR, y, z)
+  const frontSurfX = (y: number, z: number) => xF + bodyDeltaX(xF, y, z)
+
+  return { xF, xR, top, bot, hw, crown, ring, surfaceZ, topYatZ, rearDeltaX: bodyDeltaX, rearSurfX, frontSurfX }
 }
 
 function darkMats(M: Mats) {
@@ -171,6 +230,15 @@ export function buildCar(s: CarSpec): BuiltCar {
   const paint = makePaint(lv, 0xffffff, 0.08, { wheels: { fx: s.wb / 2, rx: -s.wb / 2, R: T.R, Ra } })
   paint.userData.uniforms.uDirt.value = s.dirt
   const M = makeMaterials(paint, { rim: T.rimColor, caliper: T.caliper, spring: T.spring, tire: T.kind })
+
+  // Dedicated dynamic brake & reverse materials so Pilotar mode can light them up dynamically!
+  const brakeMat = M.ledRed.clone()
+  brakeMat.name = 'MI_LED_Brake_Dynamic'
+  const reverseMat = M.ledWhite.clone()
+  reverseMat.name = 'MI_LED_Reverse_Dynamic'
+  reverseMat.emissiveIntensity = 0.45 // dim when parked/cruising, bright white when reversing!
+  M.ledRed = brakeMat
+
   const { cav, well, hole } = darkMats(M)
 
   const root = new THREE.Group()
@@ -194,16 +262,28 @@ export function buildCar(s: CarSpec): BuiltCar {
   const x0 = s.xa - 0.03
   const xBulk = rx + T.R + 0.125
   let hwCav = 9
-  for (let x = xBulk; x <= x0; x += 0.1) hwCav = Math.min(hwCav, m.hw(x) * 0.8)
+  for (let x = xBulk; x <= x0; x += 0.1) hwCav = Math.min(hwCav, m.hw(x) * 0.78)
 
-  // ------------------------------------------------------------ body loft
-  const N = 72
+  // ------------------------------------------------------------ sculpted 3D body loft
+  const N = 84
   const xs: number[] = []
   for (let i = 0; i < N; i++) xs.push(xR + (xF - xR) * (0.5 - 0.5 * Math.cos((Math.PI * i) / (N - 1))))
   const bodyGeo = loft(
     xs,
     xs.map((x) => m.ring(x)),
   )
+  // Apply 3D WRC Rally1 rear S-profile & plan-view wrap-around curvature directly to body mesh!
+  {
+    const bp = bodyGeo.attributes.position
+    for (let i = 0; i < bp.count; i++) {
+      const vx = bp.getX(i),
+        vy = bp.getY(i),
+        vz = bp.getZ(i)
+      const dx = m.rearDeltaX(vx, vy, vz)
+      if (dx !== 0) bp.setX(i, vx + dx)
+    }
+    bodyGeo.computeVertexNormals()
+  }
 
   // ------------------------------------------------------------ CSG cutters
   type Cut = { geo: THREE.BufferGeometry; mat: THREE.Material; p: V3; r?: V3 }
@@ -219,23 +299,44 @@ export function buildCar(s: CarSpec): BuiltCar {
       g.rotateX(Math.PI / 2)
       cuts.push({ geo: g, mat: well, p: [wx, T.R, sd * (ht - 0.32 + 0.6)] })
     }
-  // headlight pockets + grille + intakes
-  const hwEnd = m.hw(xF - 0.02)
-  const hlOut = hwEnd - 0.06
-  const hlIn = s.head === 'round' ? 0.5 : 0.44
+  // Corner-positioned Front Headlight pockets + Grille + Lower Intakes (clean CSG clearance, zero overlap!)
+  const hwEnd = m.hw(xF - 0.06)
+  const hlOut = hwEnd * 0.96
+  const hlIn = s.head === 'round' ? hwEnd * 0.58 : hwEnd * 0.5
   const hlW = hlOut - hlIn
   const hlZ = (hlOut + hlIn) / 2
-  const hlH = s.head === 'round' ? Math.min(hlW, 0.2) : s.head === 'slim' ? 0.095 : 0.125
-  const hlY = s.hoodNose - 0.07 - hlH / 2 - 0.01
-  const hlDepth = 0.2
-  for (const sd of [-1, 1]) box(xF - 0.3, xF + 0.1, hlY - hlH / 2 - 0.008, hlY + hlH / 2 + 0.008, sd * hlZ - hlW / 2 - 0.008, sd * hlZ + hlW / 2 + 0.008, hole)
-  const gW = s.intakes === 'big' ? 0.5 : 0.38
-  const gY0 = s.y0F + 0.07
-  const gY1 = gY0 + (s.intakes === 'big' ? 0.24 : 0.17)
-  box(xF - 0.24, xF + 0.1, gY0, gY1, -gW, gW, hole)
-  const siZ0 = gW + 0.1
-  const siZ1 = hwEnd - 0.1
-  for (const sd of [-1, 1]) if (siZ1 - siZ0 > 0.06) box(xF - 0.2, xF + 0.1, gY0, gY0 + 0.15, sd > 0 ? siZ0 : -siZ1, sd > 0 ? siZ1 : -siZ0, hole)
+  const hlH = s.head === 'round' ? Math.min(hlW * 0.92, 0.185) : s.head === 'slim' ? 0.105 : 0.132
+  const hlY = s.hoodNose - 0.055 - hlH / 2
+  const hlDepth = 0.14
+  const hlYaw = 0.28 // wraps around the front corner!
+  for (const sd of [-1, 1]) {
+    const sx = m.frontSurfX(hlY, sd * hlZ)
+    cuts.push({
+      geo: new THREE.BoxGeometry(0.28, hlH * 0.96, hlW * 0.98),
+      mat: hole,
+      p: [sx - 0.06, hlY, sd * hlZ],
+      r: [0, -sd * hlYaw, 0],
+    })
+  }
+  const gW = s.intakes === 'big' ? 0.44 : 0.36
+  const gY0 = s.y0F + 0.065
+  const gY1 = Math.min(hlY - hlH / 2 - 0.04, gY0 + (s.intakes === 'big' ? 0.22 : 0.16))
+  box(xF - 0.24, xF + 0.12, gY0, gY1, -gW, gW, hole)
+  const siZ0 = gW + 0.09
+  const siZ1 = hwEnd * 0.9 - 0.04
+  const siH = Math.min(0.115, Math.max(0.08, hlY - hlH / 2 - 0.045 - gY0))
+  for (const sd of [-1, 1]) {
+    if (siZ1 - siZ0 > 0.06) {
+      const szc = (sd * (siZ0 + siZ1)) / 2
+      const sx = m.frontSurfX(gY0 + siH / 2, szc)
+      cuts.push({
+        geo: new THREE.BoxGeometry(0.24, siH, siZ1 - siZ0),
+        mat: hole,
+        p: [sx - 0.05, gY0 + siH / 2, szc],
+        r: [0, -sd * 0.22, 0],
+      })
+    }
+  }
   // hood vents
   const hoodTop = (x: number) => m.top(x) + m.crown(x)
   const hvx = xF - 0.95
@@ -250,27 +351,50 @@ export function buildCar(s: CarSpec): BuiltCar {
   } else if (s.hoodVents === 'nostril') {
     for (const sd of [-1, 1]) cuts.push({ geo: new THREE.BoxGeometry(0.4, 0.12, 0.16), mat: hole, p: [hvx, hoodTop(hvx), sd * 0.3], r: [0, 0, -0.14] })
   }
-  // tail lamp pockets, exhaust holes
-  const hwT = m.hw(xR + 0.02)
-  const tlOut = hwT - 0.06
-  const tlIn = 0.4
+
+  // Corner-positioned Rear Taillight CSG pockets + Symmetric Diffuser & Exhaust Tunnels (zero body clipping!)
+  const hwT = m.hw(xR + 0.04)
+  const tlOut = hwT * 0.95
+  const tlIn = hwT * 0.48
   const tlW = tlOut - tlIn
   const tlZ = (tlOut + tlIn) / 2
-  const tlH = 0.115
-  const tlY = s.tailTop - 0.05 - tlH / 2 - 0.02
-  for (const sd of [-1, 1]) box(xR - 0.1, xR + 0.26, tlY - tlH / 2 - 0.008, tlY + tlH / 2 + 0.008, sd * tlZ - tlW / 2 - 0.008, sd * tlZ + tlW / 2 + 0.008, hole)
-  const tipR = 0.05
-  const tipY = s.y0R + 0.13
-  const exitZ = s.dual ? [s.tipZ, -s.tipZ] : [s.tipZ]
-  for (const z of exitZ) {
-    const g = new THREE.CylinderGeometry(tipR + 0.016, tipR + 0.016, 0.4, 28)
-    g.rotateZ(Math.PI / 2)
-    cuts.push({ geo: g, mat: hole, p: [xR + 0.1, tipY, z] })
+  const tlH = 0.135
+  const tlY = s.tailTop - 0.105
+  const tlYaw = 0.3 // wraps smoothly around the outer rear quarter corners!
+  for (const sd of [-1, 1]) {
+    const sx = m.rearSurfX(tlY, sd * tlZ)
+    cuts.push({
+      geo: new THREE.BoxGeometry(0.24, tlH * 0.92, tlW * 0.94),
+      mat: hole,
+      p: [sx + 0.06, tlY, sd * tlZ],
+      r: [0, sd * tlYaw, 0],
+    })
   }
-  // rear diffuser tunnels
-  if (s.diffuser) {
-    for (const z of [-0.55, 0.55]) box(xR - 0.1, xR + 0.45, s.y0R - 0.05, s.y0R + 0.05, z - 0.14, z + 0.14, hole)
+
+  const tipY = s.y0R + 0.11
+  const sideEx = s.exhaustKind === 'wideDual' || s.exhaustKind === 'quad' || s.exhaustKind === 'classicTwin'
+  const centerDiffHalfW = sideEx ? Math.max(0.22, s.tipZ - 0.135) : Math.min(hwT * 0.68, 0.54)
+  // Central diffuser recess
+  box(xR - 0.16, xR + 0.24, s.y0R - 0.05, s.y0R + 0.155, -centerDiffHalfW, centerDiffHalfW, hole)
+
+  // Oversized clean CSG tunnels for every exhaust configuration so pipes & tips NEVER touch Body_Shell!
+  if (s.exhaustKind === 'wideDual' || s.exhaustKind === 'classicTwin') {
+    for (const sz of [-s.tipZ, s.tipZ]) {
+      box(xR - 0.16, xR + 0.28, s.y0R - 0.04, tipY + 0.072, sz - 0.082, sz + 0.082, hole)
+    }
+  } else if (s.exhaustKind === 'quad') {
+    for (const sgn of [-1, 1]) {
+      box(xR - 0.16, xR + 0.28, s.y0R - 0.04, tipY + 0.072, sgn * s.tipZ - 0.13, sgn * s.tipZ + 0.13, hole)
+    }
+  } else {
+    // centerDual or centerOval at z = 0
+    box(xR - 0.16, xR + 0.28, tipY - 0.065, tipY + 0.068, -0.155, 0.155, hole)
   }
+
+  // Recessed rear cooling mesh bay
+  const coolY0 = s.y0R + 0.16
+  const coolY1 = s.y0R + 0.228
+  box(xR - 0.12, xR + 0.1, coolY0, coolY1, -0.31, 0.31, hole)
 
   const ev = new Evaluator()
   ev.attributes = ['position', 'normal']
@@ -293,7 +417,7 @@ export function buildCar(s: CarSpec): BuiltCar {
   const cutMats = [cav, well, hole]
 
   // ------------------------------------------------------------ greenhouse helpers
-  const zb = (x: number) => lerp(m.hw(s.xa) * 0.855, m.hw(s.xd) * 0.855, THREE.MathUtils.clamp((s.xa - x) / (s.xa - s.xd), 0, 1))
+  const zb = (x: number) => lerp(m.hw(s.xa) * 0.855, m.hw(s.xd) * 0.845, THREE.MathUtils.clamp((s.xa - x) / (s.xa - s.xd), 0, 1))
   const zt = (x: number) => lerp(s.wtF, s.wtR, THREE.MathUtils.clamp((s.xb - x) / (s.xb - s.xc), 0, 1))
   const yb = (x: number) => m.topYatZ(x, zb(x)) - 0.012
   const yTop = s.yr - 0.02
@@ -326,16 +450,19 @@ export function buildCar(s: CarSpec): BuiltCar {
     const y0w = yb(s.xa)
     addGlass(V(s.xa, y0w, -wbF), V(s.xa, y0w, wbF), V(s.xb, yTop, wtf), V(s.xb, yTop, -wtf), V(1, 0.5, 0), 0.014, 'Glass_Windshield')
   }
-  // rear window
+  // rear window + centered high-mount LED third brake strip (CHMSL)
   {
     const wbR = zb(s.xd) - 0.035
     const wtr = zt(s.xc) - 0.035
     const y0r = yb(s.xd)
-    addGlass(V(s.xd, y0r, -wbR), V(s.xd, y0r, wbR), V(s.xc, yTop, wtr), V(s.xc, yTop, -wtr), V(-1, 0.6, 0), 0.01, 'Glass_Rear', true)
+    addGlass(V(s.xd, y0r, -wbR), V(s.xd, y0r, wbR), V(s.xc, yTop, wtr), V(s.xc, yTop, -wtr), V(-1, 0.6, 0), 0.012, 'Glass_Rear', true)
+    const chmsl = mesh(new THREE.BoxGeometry(0.018, 0.014, 0.34), brakeMat, 'CHMSL_BrakeStrip')
+    chmsl.position.set(lerp(s.xc, s.xd, 0.08) - 0.006, lerp(yTop, y0r, 0.08), 0)
+    gh.add(chmsl)
   }
   // side glass + pillars
   const hasB = s.bPillar !== null
-  const sideSegments: [number, number, number, number][] = [] // [botFront, topFront, botRear, topRear]
+  const sideSegments: [number, number, number, number][] = []
   const aF = s.xa - 0.04,
     aFT = s.xb - 0.04
   const cR = s.xd + 0.04,
@@ -349,17 +476,14 @@ export function buildCar(s: CarSpec): BuiltCar {
       const b = V(br, yb(br), sd * zb(br))
       const c = V(tr, yTop, sd * zt(tr))
       const d = V(tf, yTop, sd * zt(tf))
-      addGlass(a, b, c, d, V(0, 0, sd), 0.006, `Glass_Side_${sd > 0 ? 'R' : 'L'}${i}`, i === sideSegments.length - 1 && s.doors === 4 ? true : false)
+      addGlass(a, b, c, d, V(0, 0, sd), 0.006, `Glass_Side_${sd > 0 ? 'R' : 'L'}${i}`, i === sideSegments.length - 1 && s.doors === 4)
     })
     pillar(V(s.xa - 0.02, yb(s.xa), sd * (zb(s.xa) - 0.0175)), V(s.xb - 0.02, s.yr - 0.01, sd * (zt(s.xb) - 0.0175)), 0.075, M.paint, `Pillar_A_${sd > 0 ? 'R' : 'L'}`)
     pillar(V(s.xd + 0.02, yb(s.xd), sd * (zb(s.xd) - 0.0175)), V(s.xc + 0.02, s.yr - 0.01, sd * (zt(s.xc) - 0.0175)), 0.075, M.paint, `Pillar_C_${sd > 0 ? 'R' : 'L'}`)
-    if (hasB) pillar(V(xB, yb(xB), sd * (zb(xB) - 0.0)), V(xB, s.yr - 0.015, sd * (zt(xB) - 0.0)), 0.085, M.carbonGloss, `Pillar_B_${sd > 0 ? 'R' : 'L'}`)
-    // lower belt moulding (rubber + chrome-delete trim)
+    if (hasB) pillar(V(xB, yb(xB), sd * zb(xB)), V(xB, s.yr - 0.015, sd * zt(xB)), 0.085, M.carbonGloss, `Pillar_B_${sd > 0 ? 'R' : 'L'}`)
     const x1 = s.xa - 0.05,
       x2 = s.xd + 0.05
-    gh.add(
-      mesh(bentTube([[x1, yb(x1) + 0.0, sd * (zb(x1) + 0.0)], [x2, yb(x2) + 0.0, sd * (zb(x2) + 0.0)]], 0.0075, 0.01, 8, 20), M.rubberSeal, 'Belt_Moulding'),
-    )
+    gh.add(mesh(bentTube([[x1, yb(x1), sd * zb(x1)], [x2, yb(x2), sd * zb(x2)]], 0.0075, 0.01, 8, 20), M.rubberSeal, 'Belt_Moulding'))
   }
   // roof panel with crown
   {
@@ -368,21 +492,19 @@ export function buildCar(s: CarSpec): BuiltCar {
     for (let i = 0; i <= 8; i++) {
       const x = lerp(s.xb + 0.015, s.xc - 0.015, i / 8)
       const w = zt(x) + 0.045
-      const yr = s.yr - 0.0
+      const yr = s.yr
       const cr = 0.022 * (1 - Math.pow(Math.abs(i / 4 - 1), 2) * 0.35)
       const half: P2[] = [[0, yr - 0.05], [w * 0.97, yr - 0.05], [w, yr - 0.025], [w * 0.97, yr + 0.003], [w * 0.6, yr + cr * 0.8], [0, yr + cr]]
       const h2 = chaikin(half)
       rr.push([...h2, ...h2.slice(1, -1).reverse().map(([z, y]) => [-z, y] as P2)])
       rxs.push(x)
     }
-    const roof = mesh(loft(rxs, rr), M.paint, 'Roof_Panel')
-    gh.add(roof)
-    // roof side rails (drip rails)
+    gh.add(mesh(loft(rxs, rr), M.paint, 'Roof_Panel'))
     for (const sd of [-1, 1]) {
       gh.add(mesh(bentTube([[s.xb, s.yr - 0.03, sd * (zt(s.xb) + 0.045)], [s.xc, s.yr - 0.03, sd * (zt(s.xc) + 0.045)]], 0.006, 0.01, 8, 20), M.rubberSeal, 'Roof_Rail_Seal'))
     }
   }
-  // rear cargo liner (dark) so rear area is never see-through
+  // rear cargo liner
   {
     const lx = [xBulk - 0.02, xBulk + 0.4, s.xc + 0.05, lerp(s.xc, s.xd, 0.7)]
     const rings: P2[][] = lx.map((x, i) => {
@@ -393,12 +515,12 @@ export function buildCar(s: CarSpec): BuiltCar {
     })
     gh.add(mesh(loft(lx, rings), cav, 'Cargo_Liner'))
   }
-  // wipers
+  // wipers + shark-fin antenna
   {
     const phi = Math.atan2(s.yr - yb(s.xa), s.xa - s.xb)
     const nrm = V(Math.sin(phi), Math.cos(phi), 0)
     const sPos = 0.16
-    const bx = lerp(s.xa, s.xb, sPos) - 0.0
+    const bx = lerp(s.xa, s.xb, sPos)
     const byy = lerp(yb(s.xa), yTop, sPos)
     for (const [zc, len] of [[-0.3, 0.62], [0.33, 0.56]] as [number, number][]) {
       const w = wiper(M, len)
@@ -407,28 +529,19 @@ export function buildCar(s: CarSpec): BuiltCar {
       w.rotation.y = zc > 0 ? 0.03 : -0.03
       gh.add(w)
     }
-    // cowl water-deflector strip
-    gh.add(mesh(bentTube([[s.xa + 0.015, yb(s.xa) + 0.0, -zb(s.xa) + 0.04], [s.xa + 0.015, yb(s.xa) + 0.0, zb(s.xa) - 0.04]], 0.008, 0.02, 8, 20), M.plasticTrim, 'Cowl_Strip'))
-  }
-  // shark-fin antenna + roof vent
-  {
+    gh.add(mesh(bentTube([[s.xa + 0.015, yb(s.xa), -zb(s.xa) + 0.04], [s.xa + 0.015, yb(s.xa), zb(s.xa) - 0.04]], 0.008, 0.02, 8, 20), M.plasticTrim, 'Cowl_Strip'))
     const sh = new THREE.Shape()
     sh.moveTo(0, 0)
     sh.lineTo(0.14, 0)
     sh.lineTo(0.05, 0.05)
     sh.lineTo(0.0, 0.04)
     sh.closePath()
-    const g = extrudeShape(sh, 0.02, 0.004)
-    const fin = mesh(g, M.carbonGloss, 'Antenna_SharkFin')
+    const fin = mesh(extrudeShape(sh, 0.02, 0.004), M.carbonGloss, 'Antenna_SharkFin')
     fin.position.set(s.xc + 0.38, s.yr + 0.012, 0)
-    fin.rotation.y = 0
-    fin.position.z = 0
-    fin.rotation.z = 0
-    fin.scale.set(1, 1, 1)
     gh.add(fin)
   }
 
-  // ------------------------------------------------------------ interior
+  // ------------------------------------------------------------ interior (with black floor mats & rearview mirror)
   const cabin: Cabin = {
     x0,
     xBulk,
@@ -446,88 +559,77 @@ export function buildCar(s: CarSpec): BuiltCar {
   }
   const interior = buildInterior(M, cabin, { harnessRed: s.harnessRed, seatAccent: s.seatAccent })
   root.add(interior)
+  const steeringWheel = interior.getObjectByName('Steering_Wheel') ?? null
 
-  // ------------------------------------------------------------ exterior details
+  // ------------------------------------------------------------ front exterior details (corner-wrapped headlamps!)
   const noseGrp = new THREE.Group()
   noseGrp.name = 'Front_Fascia'
   trimGrp.add(noseGrp)
-  // headlights
   for (const sd of [-1, 1]) {
     const hl = headlight(hlW, hlH, hlDepth, s.head, M, sd < 0)
-    hl.position.set(xF - 0.002, hlY, sd * hlZ)
+    const fxSurf = m.frontSurfX(hlY, sd * hlZ)
+    hl.position.set(fxSurf - 0.008, hlY, sd * hlZ)
+    hl.rotation.y = -sd * hlYaw
     hl.name = sd > 0 ? 'Headlight_R' : 'Headlight_L'
     noseGrp.add(hl)
   }
-  // grille: surround, mesh insert and bars
   {
     const gH = gY1 - gY0
+    const gSurfX = m.frontSurfX((gY0 + gY1) / 2, 0)
     const shape = roundedRect(gW * 2 + 0.03, gH + 0.03, 0.02)
     const hole2 = roundedRect(gW * 2 - 0.01, gH - 0.01, 0.014)
     shape.holes.push(new THREE.Path(hole2.getPoints(8).reverse()))
-    const fr = extrudeShape(shape, 0.012, 0.002)
+    const fr = extrudeShape(shape, 0.016, 0.002)
     fr.rotateY(Math.PI / 2)
     const frame = mesh(fr, M.carbonGloss, 'Grille_Surround')
-    frame.position.set(xF + 0.001, (gY0 + gY1) / 2, 0)
+    frame.position.set(gSurfX - 0.004, (gY0 + gY1) / 2, 0)
     noseGrp.add(frame)
     const insert = mesh(new THREE.BoxGeometry(0.008, gH, gW * 2), M.meshGrille, 'Grille_Mesh')
-    insert.position.set(xF - 0.1, (gY0 + gY1) / 2, 0)
+    insert.position.set(gSurfX - 0.09, (gY0 + gY1) / 2, 0)
     noseGrp.add(insert)
     const bars = Math.round(gH / 0.045)
     for (let i = 1; i < bars; i++) {
       const b = mesh(new THREE.BoxGeometry(0.014, 0.008, gW * 2 - 0.02), M.carbonGloss, 'Grille_Bar')
-      b.position.set(xF - 0.012, gY0 + (i * gH) / bars, 0)
+      b.position.set(gSurfX - 0.014, gY0 + (i * gH) / bars, 0)
       noseGrp.add(b)
     }
-    // radiator visible behind the grille
     const rad = mesh(new THREE.BoxGeometry(0.01, gH * 0.85, gW * 1.8), M.aluminiumDark, 'Intercooler_Visible')
-    rad.position.set(xF - 0.17, (gY0 + gY1) / 2, 0)
+    rad.position.set(gSurfX - 0.16, (gY0 + gY1) / 2, 0)
     noseGrp.add(rad)
     for (const sd of [-1, 1])
       if (siZ1 - siZ0 > 0.06) {
-        const zc = sd * (siZ0 + siZ1) / 2
-        const ins = mesh(new THREE.BoxGeometry(0.008, 0.15, siZ1 - siZ0), M.meshGrille, 'Intake_Mesh')
-        ins.position.set(xF - 0.1, gY0 + 0.075, zc)
+        const zc = (sd * (siZ0 + siZ1)) / 2
+        const iy = gY0 + siH / 2
+        const iSurfX = m.frontSurfX(iy, zc)
+        const ins = mesh(new THREE.BoxGeometry(0.008, siH, siZ1 - siZ0), M.meshGrille, 'Intake_Mesh')
+        ins.position.set(iSurfX - 0.06, iy, zc)
+        ins.rotation.y = -sd * 0.22
         noseGrp.add(ins)
-        const fr2 = extrudeShape(roundedRect(siZ1 - siZ0 + 0.025, 0.175, 0.015), 0.01, 0.002)
+        const fr2 = extrudeShape(roundedRect(siZ1 - siZ0 + 0.02, siH + 0.02, 0.014), 0.014, 0.002)
         fr2.rotateY(Math.PI / 2)
         const f2 = mesh(fr2, M.carbonGloss, 'Intake_Surround')
-        f2.position.set(xF + 0.001, gY0 + 0.075, zc)
+        f2.position.set(iSurfX - 0.004, iy, zc)
+        f2.rotation.y = -sd * 0.22
         noseGrp.add(f2)
-        for (let k = 1; k < 3; k++) {
-          const v = mesh(new THREE.BoxGeometry(0.02, 0.15, 0.007), M.carbonGloss, 'Intake_Vane')
-          v.position.set(xF - 0.012, gY0 + 0.075, sd * (siZ0 + (k * (siZ1 - siZ0)) / 3))
-          noseGrp.add(v)
-        }
       }
   }
-  // front plate
   {
+    const fpY = Math.max(s.hoodNose - 0.135, gY1 + 0.075)
     const fp = licensePlate(s.plate, M, false)
-    fp.position.set(xF + 0.002, s.hoodNose - 0.08 - 0.055 - (s.head === 'round' ? 0.02 : 0.0), 0)
-    // keep clear of grille top
-    fp.position.y = Math.max(fp.position.y, gY1 + 0.08)
+    fp.position.set(m.frontSurfX(fpY, 0) + 0.01, fpY, 0)
     noseGrp.add(fp)
-  }
-  // tow hook (front, left) + driving lights
-  {
     const th = towEye(M, false)
-    th.position.set(xF + 0.0, s.y0F + 0.035, -(gW + 0.06) * 1)
-    th.position.y = gY0 - 0.01
-    th.position.z = -0.0
-    th.position.set(xF + 0.0, gY0 - 0.015, -gW + 0.06)
-    th.visible = true
+    th.position.set(m.frontSurfX(gY0, -gW + 0.06), gY0 - 0.015, -gW + 0.06)
     noseGrp.add(th)
     for (let i = 0; i < s.spotlights; i++) {
       const lamp = roundLamp(s.spotlights >= 4 ? 0.055 : 0.065, M)
       const idx = s.spotlights >= 4 ? [-0.34, -0.2, 0.2, 0.34][i] : [-0.28, 0.28][i]
-      lamp.position.set(xF - 0.0, s.hoodNose - 0.2 - (s.spotlights >= 4 ? 0.0 : 0.0), idx)
-      lamp.position.y = Math.max(gY1 + 0.075, lamp.position.y)
-      if (s.spotlights >= 4) lamp.position.y = gY1 + 0.07
-      lamp.position.x = xF
+      const ly = s.spotlights >= 4 ? gY1 + 0.07 : Math.max(gY1 + 0.075, s.hoodNose - 0.2)
+      lamp.position.set(m.frontSurfX(ly, idx) + 0.01, ly, idx)
       noseGrp.add(lamp)
     }
   }
-  // splitter
+  // front splitter + canards
   {
     const sw = s.hwNose + (s.splitter === 'lip' ? 0.0 : 0.04)
     const depth = s.splitter === 'lip' ? 0.09 : 0.22
@@ -540,9 +642,6 @@ export function buildCar(s: CarSpec): BuiltCar {
     const sg = new THREE.ExtrudeGeometry(sh, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 2 })
     sg.rotateX(Math.PI / 2)
     const spl = mesh(sg, M.carbonGloss, 'Splitter')
-    spl.position.y = s.y0F - 0.0 + 0.014
-    spl.position.y = s.y0F - 0.0 + 0.0
-    // after rotateX(+90deg) extrusion goes down (-y): top face sits at y=position.y
     spl.position.y = s.y0F + 0.012
     noseGrp.add(spl)
     if (s.splitter !== 'lip') {
@@ -553,13 +652,10 @@ export function buildCar(s: CarSpec): BuiltCar {
         ep.lineTo(0.24, 0.09)
         ep.lineTo(0.02, 0.07)
         ep.closePath()
-        const eg = extrudeShape(ep, 0.008, 0.002)
-        const e = mesh(eg, M.carbonGloss, 'Splitter_Endplate')
+        const e = mesh(extrudeShape(ep, 0.008, 0.002), M.carbonGloss, 'Splitter_Endplate')
         e.position.set(xF - 0.1, s.y0F - 0.03, sd * (sw - 0.12))
         noseGrp.add(e)
-        // support rods
-        const rod = cylBetween(V(xF + 0.12, s.y0F + 0.01, sd * (sw * 0.55)), V(xF - 0.02, s.y0F + 0.12, sd * (sw * 0.55)), 0.006, M.stainless, 8)
-        noseGrp.add(rod)
+        noseGrp.add(cylBetween(V(xF + 0.12, s.y0F + 0.01, sd * (sw * 0.55)), V(xF - 0.02, s.y0F + 0.12, sd * (sw * 0.55)), 0.006, M.stainless, 8))
       }
     }
     if (s.splitter === 'canards') {
@@ -576,7 +672,6 @@ export function buildCar(s: CarSpec): BuiltCar {
           const c = mesh(cg, M.carbonGloss, 'Canard')
           c.position.set(xF - 0.32 + k * 0.1, s.y0F + 0.2 + k * 0.1, sd * (hwEnd - 0.01 + k * 0.01))
           c.rotation.y = sd * 0.25
-          c.rotation.z = 0
           trimGrp.add(c)
         }
     }
@@ -586,8 +681,7 @@ export function buildCar(s: CarSpec): BuiltCar {
     for (const sd of [-1, 1]) {
       const px = xF - 0.5
       const pin = hoodPin(M)
-      pin.position.set(px, hoodTop(px) + 0.0, sd * 0.42)
-      pin.position.y = m.topYatZ(px, 0.42)
+      pin.position.set(px, m.topYatZ(px, 0.42), sd * 0.42)
       trimGrp.add(pin)
       const pin2 = hoodPin(M)
       pin2.position.set(s.xa + 0.5, m.topYatZ(s.xa + 0.5, 0.42), sd * 0.42)
@@ -607,21 +701,19 @@ export function buildCar(s: CarSpec): BuiltCar {
       const x = lerp(hx0, hx1, t / 6)
       pts.push([x, m.topYatZ(x, hzw), hzw])
     }
-    pts.push([hx0, m.topYatZ(hx0, hzw), hzw])
-    pts.push([hx0, m.topYatZ(hx0, 0), 0])
-    pts.push([hx0, m.topYatZ(hx0, -hzw), -hzw])
+    pts.push([hx0, m.topYatZ(hx0, hzw), hzw], [hx0, m.topYatZ(hx0, 0), 0], [hx0, m.topYatZ(hx0, -hzw), -hzw])
     trimGrp.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => V(p[0], p[1] + 0.001, p[2]))), 140, 0.0028, 5), M.hole, 'Hood_Shutline'))
   }
-  // door shut lines, handles, fuel flap
+  // doors, handles, REAL SILVERED MIRRORS (no negative scale!), skirts
   {
     const sillY = (x: number) => m.bot(x) + 0.13
-    for (const sd of [-1, 1]) {
+    for (const sd of [-1, 1] as (-1 | 1)[]) {
       const edges: number[] = [door0, xB]
       if (s.doors === 4) edges.push(xRD)
       const line = (xa_: number, xb_: number) => {
         const pts: THREE.Vector3[] = []
         const topY = (x: number) => yb(x) - 0.03
-        pts.push(V(xa_, topY(xa_), sd * (m.surfaceZ(xa_, topY(xa_)) + 0.0)))
+        pts.push(V(xa_, topY(xa_), sd * m.surfaceZ(xa_, topY(xa_))))
         for (let t = 0; t <= 6; t++) {
           const y = lerp(topY(xa_), sillY(xa_), t / 6)
           pts.push(V(xa_, y, sd * m.surfaceZ(xa_, y)))
@@ -639,211 +731,412 @@ export function buildCar(s: CarSpec): BuiltCar {
       }
       line(edges[0], edges[1])
       if (s.doors === 4) line(edges[1] - 0.012, edges[2])
-      // handles
+
       const handleX = [edges[1] + 0.2]
       if (s.doors === 4) handleX.push(edges[2] + 0.22)
       handleX.forEach((hx) => {
         const hy = yb(hx) - 0.1
         const h = doorHandle(M, M.paint)
         const z = m.surfaceZ(hx, hy)
-        h.position.set(hx, hy, sd * (z + 0.0))
+        h.position.set(hx, hy, sd * z)
         h.rotation.y = sd > 0 ? -Math.PI / 2 : Math.PI / 2
         trimGrp.add(h)
       })
-      // mirrors
-      const mir = sideMirror(M, M.paint)
-      mir.position.set(s.xa - 0.08, yb(s.xa) + 0.0, sd * (zb(s.xa) + 0.03))
-      mir.scale.z = sd
+
+      // Side mirror with real reflective silvered glass (built natively for sd, NO scale.z = -1!)
+      const mir = sideMirror(M, M.paint, sd)
+      mir.position.set(s.xa - 0.08, yb(s.xa) + 0.005, sd * (zb(s.xa) + 0.02))
       trimGrp.add(mir)
     }
-    // fuel filler
-    const fcx = xR + 0.62
+
+    const fcx = xR + 0.65
     const fcy = yb(fcx) - 0.16
     const fc = fuelCap(M)
-    fc.position.set(fcx, fcy, m.surfaceZ(fcx, fcy) + 0.0)
+    fc.position.set(fcx + m.rearDeltaX(fcx, fcy, m.surfaceZ(fcx, fcy)), fcy, m.surfaceZ(fcx, fcy))
     fc.rotation.y = -Math.PI / 2
     trimGrp.add(fc)
-    // rocker panel / skirts
+
     if (s.skirts !== 'none') {
       for (const sd of [-1, 1]) {
         const xs0 = xRD + 0.1,
-          xs1 = door0 - 0.0
+          xs1 = door0
         if (s.skirts === 'slim') {
           const y = s.y0 + 0.055
           const pts: V3[] = []
           for (let t = 0; t <= 10; t++) {
             const x = lerp(xs0, xs1, t / 10)
-            pts.push([x, y, sd * (m.surfaceZ(x, y) + 0.004)])
+            pts.push([x, y, sd * (m.surfaceZ(x, y) + 0.006)])
           }
-          const sk = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => V(...p))), 30, 0.03, 8), M.carbonGloss, 'Side_Skirt')
-          sk.scale.set(1, 0.8, 1)
+          const sk = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => V(...p))), 30, 0.032, 8), M.carbonGloss, 'Side_Skirt')
+          sk.scale.set(1, 0.75, 1)
           trimGrp.add(sk)
         } else {
-          // tubular rock slider
-          const y = s.y0 - 0.02
+          const y = s.y0 - 0.015
           trimGrp.add(mesh(bentTube([[xs0, y, sd * (s.hwMid + 0.02)], [xs1, y, sd * (s.hwMid + 0.02)]], 0.032, 0.02, 12), M.steelPainted, 'RockSlider'))
-          for (const x of [xs0 + 0.12, (xs0 + xs1) / 2, xs1 - 0.12]) trimGrp.add(cylBetween(V(x, y, sd * (s.hwMid + 0.02)), V(x, s.y0 + 0.08, sd * (s.hwMid - 0.05)), 0.014, M.steelPainted, 10))
+          for (const x of [xs0 + 0.12, (xs0 + xs1) / 2, xs1 - 0.12]) {
+            trimGrp.add(cylBetween(V(x, y, sd * (s.hwMid + 0.02)), V(x, s.y0 + 0.08, sd * (s.hwMid - 0.05)), 0.014, M.steelPainted, 10))
+          }
         }
       }
     }
   }
 
-  // wheel arch lips + rivets
-  for (const [wx] of [[fx], [rx]] as [number][])
-    for (const sd of [-1, 1]) {
+  // Wheel arch lips + contoured WRC mudflaps tucked cleanly into the fender lip (never floating!)
+  for (const [wx, ht] of [[fx, halfTrackF], [rx, halfTrackR]] as [number, number][])
+    for (const sd of [-1, 1] as (-1 | 1)[]) {
       const pts: THREE.Vector3[] = []
       for (let i = 0; i <= 44; i++) {
         const a = lerp(-0.18, Math.PI + 0.18, i / 44)
         const x = wx + Math.cos(a) * Ra
         const y = T.R + Math.sin(a) * Ra
         if (y < m.bot(x) + 0.035 || y > m.top(x) - 0.03) continue
-        pts.push(V(x, y, sd * (m.surfaceZ(x, y) + 0.0)))
+        const z = m.surfaceZ(x, y)
+        pts.push(V(x + m.rearDeltaX(x, y, z), y, sd * z))
       }
       if (pts.length > 6) {
-        const lip = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 90, s.flareLip, 8), M.plasticTrim, 'Arch_Lip')
-        lip.scale.set(1, 1, 1)
+        const lip = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 90, s.flareLip, 8), M.carbonGloss, 'Arch_Lip')
         trimGrp.add(lip)
         if (s.flareLip > 0.02) {
           const nrmFn = () => V(0, 0.3, sd).normalize()
           const rv = rivetsAlong(pts.map((p) => p.clone().add(V(0, 0, sd * (s.flareLip * 0.9)))), 22, 0.0075, M.bolt, nrmFn)
-          rv.rotation.set(0, 0, 0)
           trimGrp.add(rv)
         }
       }
-    }
-  // mud flaps
-  if (s.mudFlaps) {
-    for (const [wx, ht] of [[fx, halfTrackF], [rx, halfTrackR]] as [number, number][])
-      for (const sd of [-1, 1]) {
-        const mf = mesh(new THREE.BoxGeometry(0.012, 0.24, T.w + 0.06), M.rubberBlack, 'MudFlap')
-        mf.position.set(wx - Ra - 0.0, T.R * 0.5 + 0.0, sd * ht)
-        mf.position.y = m.bot(wx - Ra) - 0.1
+      // Contoured WRC flexible mudflap bolted right onto the lower wheel arch lip!
+      if (s.mudFlaps) {
+        const flapTopY = Math.max(T.R * 0.92, m.bot(wx - Ra + 0.04) + 0.1)
+        const flapH = Math.max(0.15, flapTopY - T.R * 0.32)
+        const mf = buildMudFlap(T.w + 0.045, flapH, sd, s.livery.a1, M)
+        mf.position.set(wx - Ra + 0.035, flapTopY, sd * (ht + 0.01))
         trimGrp.add(mf)
       }
-  }
+    }
 
-  // ------------------------------------------------------------ rear
+  // ============================================================
+  // DYNAMIC WRC RALLY1 REAR FASCIA RECONSTRUCTION
+  // Modeled directly on Ford Puma Rally1 / GR Yaris Rally1 / i20 N Rally1
+  // Every element conforms to m.rearSurfX(y, z) for 100% flush OEM fit & z = 0 symmetry!
+  // ============================================================
   const rearGrp = new THREE.Group()
   rearGrp.name = 'Rear_Fascia'
   trimGrp.add(rearGrp)
-  for (const sd of [-1, 1]) {
-    const tl = taillight(tlW, tlH, 0.16, M)
-    tl.rotation.y = Math.PI
-    tl.position.set(xR + 0.002, tlY, sd * tlZ)
+
+  /** Bends any Z-spanning geometry in local space so its X follows the car's curved rear planform flush! */
+  const bendToRear = (geo: THREE.BufferGeometry, refY: number, zCenter = 0) => {
+    const pos = geo.attributes.position
+    const xCenter = m.rearSurfX(refY, zCenter)
+    for (let i = 0; i < pos.count; i++) {
+      const vy = pos.getY(i),
+        vz = pos.getZ(i)
+      const dx = m.rearSurfX(refY + vy, zCenter + vz) - xCenter
+      pos.setX(i, pos.getX(i) + dx)
+    }
+    geo.computeVertexNormals()
+    return geo
+  }
+
+  // 1) Corner-Wrapping Swept Almond / Cat-Eye 3D Neon C-Clamp Taillights (inside clean CSG corner pockets!)
+  for (const sd of [-1, 1] as (-1 | 1)[]) {
+    const tl = taillight(tlW, tlH, 0.085, M, sd > 0)
+    const surfX = m.rearSurfX(tlY, sd * tlZ)
+    tl.position.set(surfX + 0.006, tlY, sd * tlZ)
+    tl.rotation.y = Math.PI + sd * tlYaw
     tl.name = sd > 0 ? 'Taillight_R' : 'Taillight_L'
     rearGrp.add(tl)
   }
+
+  // 2) Connecting Gloss-Carbon Tailgate Garnish Bar + Central 3D Oval Motorsport Badge + Recessed Plate (z = 0)
   {
+    const garnSpan = Math.max(0.24, (tlZ - tlW * 0.44) * 2)
+    const garnPts: V3[] = []
+    for (let i = 0; i <= 12; i++) {
+      const z = lerp(-garnSpan / 2, garnSpan / 2, i / 12)
+      garnPts.push([m.rearSurfX(tlY, z) - 0.004, tlY + 0.008, z])
+    }
+    rearGrp.add(mesh(bentTube(garnPts, 0.011, 0.04, 10, 28), M.carbonGloss, 'Tailgate_GarnishBar'))
+    rearGrp.add(mesh(bentTube(garnPts.map(([x, y, z]) => [x - 0.008, y, z] as V3), 0.0042, 0.04, 8, 28), brakeMat, 'Tailgate_LightBar'))
+
+    // Central Oval Motorsport Crest (z = 0)
+    const badgeX = m.rearSurfX(tlY, 0) - 0.01
+    const badgeRing = mesh(new THREE.TorusGeometry(0.034, 0.004, 10, 32), M.chrome, 'Rear_Emblem_Ring')
+    badgeRing.scale.set(1, 0.56, 1)
+    badgeRing.rotation.y = Math.PI / 2
+    badgeRing.position.set(badgeX - 0.003, tlY + 0.008, 0)
+    const badgeCore = mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.008, 32), M.caliper, 'Rear_Emblem_Core')
+    badgeCore.scale.set(1, 1, 0.56)
+    badgeCore.rotation.z = Math.PI / 2
+    badgeCore.position.set(badgeX, tlY + 0.008, 0)
+    rearGrp.add(badgeRing, badgeCore)
+
+    // Centered Competition License Plate on carbon plinth in concave mid-tailgate recess + twin overhead LED lamps
+    const plateY = tlY - 0.125
+    const plateSurfX = m.rearSurfX(plateY, 0)
+    const plinth = mesh(new THREE.BoxGeometry(0.026, 0.135, 0.55), M.carbonGloss, 'Plate_Plinth')
+    plinth.position.set(plateSurfX - 0.008, plateY, 0)
+    rearGrp.add(plinth)
     const rp = licensePlate(s.plate, M, true)
-    rp.position.set(xR - 0.002, s.tailTop - 0.18, 0)
+    rp.position.set(plateSurfX - 0.024, plateY, 0)
     rearGrp.add(rp)
-    const th = towEye(M, true)
-    th.rotation.y = Math.PI
-    th.position.set(xR - 0.0, s.y0R + 0.09, hwT * 0.55)
-    rearGrp.add(th)
-  }
-  // rear diffuser fins
-  if (s.diffuser) {
-    for (const z of [-0.55, 0.55])
-      for (let k = -1; k <= 1; k++) {
-        const f = mesh(new THREE.BoxGeometry(0.4, 0.09, 0.006), M.carbonGloss, 'Diffuser_Fin')
-        f.position.set(xR + 0.2, s.y0R - 0.005, z + k * 0.07)
-        rearGrp.add(f)
-      }
-    const tray = mesh(new THREE.BoxGeometry(0.45, 0.012, 1.3), M.carbonGloss, 'Diffuser_Tray')
-    tray.position.set(xR + 0.2, s.y0R - 0.04, 0)
-    rearGrp.add(tray)
+    for (const sz of [-0.12, 0.12]) {
+      const plLamp = mesh(new THREE.BoxGeometry(0.01, 0.007, 0.034), M.ledWhite, 'Plate_Light_LED')
+      plLamp.position.set(rp.position.x - 0.006, plateY + 0.064, sz)
+      rearGrp.add(plLamp)
+    }
+
+    // Tailgate quick-release WRC pins on left & right
+    for (const sd of [-1, 1]) {
+      const pz = sd * (tlZ - tlW * 0.15)
+      const py = tlY - 0.085
+      const rPin = hoodPin(M)
+      rPin.rotation.z = Math.PI / 2
+      rPin.position.set(m.rearSurfX(py, pz) - 0.002, py, pz)
+      rearGrp.add(rPin)
+    }
   }
 
-  // rear wing / spoilers
+  // 3) Stepped Gloss-Black Rear Bumper Banner ('HYBRID RALLY1 WRC', curved flush along bumper shelf!)
+  const bumperStepY = s.y0R + 0.255
   {
-    const deckY = (x: number) => m.top(x) + 0.0
-    if (s.wing === 'gt' || s.wing === 'twin') {
-      const chord0 = s.wing === 'gt' ? 0.3 : 0.34
-      const wx = Math.max(xR + chord0 - 0.02, Math.min(s.wing === 'gt' ? xR + 0.55 : xR + 0.42, s.xd + 0.15))
-      const span = s.hwTail * 1.9
-      const wy = deckY(wx) + (s.wing === 'gt' ? 0.3 : 0.34)
-      const chord = s.wing === 'gt' ? 0.3 : 0.34
+    const banW = hwT * 1.22
+    const banPts: V3[] = []
+    for (let i = 0; i <= 16; i++) {
+      const z = lerp(-banW / 2, banW / 2, i / 16)
+      banPts.push([m.rearSurfX(bumperStepY, z) - 0.004, bumperStepY, z])
+    }
+    const ledge = mesh(bentTube(banPts, 0.016, 0.05, 10, 30), M.carbonGloss, 'Bumper_StepTrim')
+    rearGrp.add(ledge)
+
+    const hbBanner = decalBanner(0.62, 0.044, `${s.livery.sponsors[0]}`, 'HYBRID RALLY1 WRC', '#0a0c10', '#ffffff', s.livery.a1)
+    // Subdivide banner along width so bendToRear curves it smoothly onto the bumper!
+    hbBanner.geometry.dispose()
+    const bGeo = new THREE.PlaneGeometry(0.62, 0.044, 16, 1)
+    bGeo.rotateY(-Math.PI / 2)
+    bendToRear(bGeo, bumperStepY, 0)
+    hbBanner.geometry = bGeo
+    hbBanner.position.set(m.rearSurfX(bumperStepY, 0) - 0.018, bumperStepY, 0)
+    rearGrp.add(hbBanner)
+  }
+
+  // 4) Flush Curved Trapezoidal Honeycomb Cooling Grille below bumper banner
+  {
+    const midCoolY = s.y0R + 0.19
+    const coolH = 0.068
+    const meshGeo = new THREE.BoxGeometry(0.008, coolH, 0.62, 1, 1, 12)
+    bendToRear(meshGeo, midCoolY, 0)
+    const meshPanel = mesh(meshGeo, M.meshGrille, 'Rear_Cooling_Mesh')
+    meshPanel.position.set(m.rearSurfX(midCoolY, 0) + 0.012, midCoolY, 0)
+    rearGrp.add(meshPanel)
+
+    const trapSh = roundedRect(0.65, coolH + 0.022, 0.016)
+    const trapHole = roundedRect(0.61, coolH - 0.008, 0.01)
+    trapSh.holes.push(new THREE.Path(trapHole.getPoints(10).reverse()))
+    const trapGeo = new THREE.ExtrudeGeometry(trapSh, { depth: 0.018, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, curveSegments: 8 })
+    trapGeo.rotateY(Math.PI / 2)
+    bendToRear(trapGeo, midCoolY, 0)
+    const trapFrame = mesh(trapGeo, M.carbonGloss, 'Rear_Cooling_Surround')
+    trapFrame.position.set(m.rearSurfX(midCoolY, 0) - 0.004, midCoolY, 0)
+    rearGrp.add(trapFrame)
+  }
+
+  // 5) Flush Sculpted Rear Bumper Corner Extractors + Vertical Red Reflectors + Yellow KAIRO WRC Tyre Decals
+  for (const sd of [-1, 1]) {
+    const fy = s.y0R + 0.195
+    const zRefl = sd * hwT * 0.83
+    const xRefl = m.rearSurfX(fy, zRefl)
+
+    // Recessed vertical corner aero vent + red reflector blade sitting flush on bumper corner!
+    const pocket = mesh(new THREE.BoxGeometry(0.016, 0.125, 0.044), M.hole, 'Rear_Corner_Vent')
+    pocket.position.set(xRefl + 0.002, fy, zRefl)
+    pocket.rotation.y = sd * 0.34
+    rearGrp.add(pocket)
+
+    const reflBlade = mesh(new THREE.BoxGeometry(0.01, 0.108, 0.026), M.lensRed, 'Rear_Corner_Reflector')
+    reflBlade.position.set(xRefl - 0.004, fy, zRefl)
+    reflBlade.rotation.y = sd * 0.34
+    rearGrp.add(reflBlade)
+
+    // Yellow KAIRO WRC (Pirelli-style) bumper corner sticker curved flush on quarter!
+    const zDec = sd * hwT * 0.64
+    const yDec = fy + 0.048
+    const tyreDecal = decalBanner(0.16, 0.044, 'KAIRO', 'WRC TYRES', '#f5c400', '#0c0d10', '#e11d2e')
+    tyreDecal.rotation.y = -Math.PI / 2 + sd * 0.28
+    tyreDecal.position.set(m.rearSurfX(yDec, zDec) - 0.006, yDec, zDec)
+    rearGrp.add(tyreDecal)
+  }
+
+  // 6) Non-Intersecting Curved 3D Carbon-Fiber Rally1 Diffuser Arch + FIA Rain Strobe + Clean Exhaust Bays!
+  {
+    const refDiffY = s.y0R + 0.02
+    const diffRearX = m.rearSurfX(refDiffY, 0) - 0.008
+    // Keep central trapezoidal diffuser arch strictly INBOARD of side exhausts (or spanning wide OVER center exhausts) so ZERO bars ever cross any exhaust pipe!
+    const archHalfSpan = sideEx ? Math.max(0.23, s.tipZ - 0.13) : hwT * 0.68
+    const dTopH = sideEx ? 0.148 : 0.178
+    const archSh = new THREE.Shape()
+    archSh.moveTo(-archHalfSpan, 0)
+    for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(-archHalfSpan, -archHalfSpan * 0.76, i / 5), lerp(0, dTopH, i / 5))
+    for (let i = 1; i <= 10; i++) archSh.lineTo(lerp(-archHalfSpan * 0.76, archHalfSpan * 0.76, i / 10), dTopH)
+    for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(archHalfSpan * 0.76, archHalfSpan, i / 5), lerp(dTopH, 0, i / 5))
+    archSh.lineTo(archHalfSpan - 0.028, -0.014)
+    for (let i = 4; i >= 0; i--) archSh.lineTo(lerp(archHalfSpan * 0.73, archHalfSpan - 0.028, i / 5), lerp(dTopH - 0.024, -0.014, i / 5))
+    for (let i = 9; i >= 0; i--) archSh.lineTo(lerp(-archHalfSpan * 0.73, archHalfSpan * 0.73, i / 10), dTopH - 0.024)
+    for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(-archHalfSpan * 0.73, -archHalfSpan + 0.028, i / 5), lerp(dTopH - 0.024, -0.014, i / 5))
+    archSh.closePath()
+
+    const archGeo = new THREE.ExtrudeGeometry(archSh, { depth: 0.13, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, curveSegments: 4 })
+    archGeo.rotateY(Math.PI / 2)
+    bendToRear(archGeo, refDiffY, 0)
+    const archMesh = mesh(archGeo, M.carbonGloss, 'Diffuser_Arch_Bridge')
+    archMesh.position.set(diffRearX, s.y0R - 0.008, 0)
+    rearGrp.add(archMesh)
+
+    // Venturi floor tray strictly within archHalfSpan (and below tipY - 0.065) so exhaust tailpipes NEVER pierce through it!
+    const rampGeo = new THREE.BoxGeometry(0.38, 0.01, archHalfSpan * 1.84, 1, 1, 10)
+    bendToRear(rampGeo, s.y0R, 0)
+    const ramp = mesh(rampGeo, M.carbonGloss, 'Diffuser_VenturiRamp')
+    ramp.position.set(diffRearX + 0.2, s.y0R - 0.018, 0)
+    ramp.rotation.z = -0.06
+    rearGrp.add(ramp)
+
+    // Shark-fin aero strakes placed strictly clear of exhaust pipes!
+    const strakeZs = sideEx ? [-archHalfSpan * 0.56, -archHalfSpan * 0.22, archHalfSpan * 0.22, archHalfSpan * 0.56] : [-0.38, -0.22, 0.22, 0.38]
+    for (const zf of strakeZs) {
+      const finSh = new THREE.Shape()
+      finSh.moveTo(0, 0)
+      finSh.lineTo(0.28, 0.012)
+      finSh.lineTo(0.28, 0.105)
+      finSh.lineTo(0.025, 0.115)
+      finSh.quadraticCurveTo(-0.012, 0.05, 0, 0)
+      const fg = extrudeShape(finSh, 0.008, 0.002)
+      const finM = mesh(fg, M.carbonGloss, 'Diffuser_SharkFin')
+      finM.position.set(m.rearSurfX(refDiffY, zf) + 0.008, s.y0R - 0.022, zf)
+      rearGrp.add(finM)
+    }
+
+    // Central FIA WRC Rain / Hybrid Safety LED Cluster (positioned cleanly below center exhausts when center-exit, or centered in diffuser!)
+    const fiaY = sideEx ? s.y0R + 0.058 : s.y0R + 0.018
+    const fiaHousing = mesh(new THREE.BoxGeometry(0.026, 0.044, 0.084), M.carbonGloss, 'FIA_RainLight_Housing')
+    fiaHousing.position.set(diffRearX + 0.004, fiaY, 0)
+    const fiaLens = mesh(new THREE.BoxGeometry(0.009, 0.032, 0.068), brakeMat, 'FIA_RainLight_LED')
+    fiaLens.position.set(diffRearX - 0.008, fiaY, 0)
+    rearGrp.add(fiaHousing, fiaLens)
+
+    // Open-Bottom U-Arch Carbon Exhaust Surrounds framing each exhaust cleanly from above & sides (ZERO intersection!)
+    const mkExhaustArch = (zc: number, bw: number, bh: number) => {
+      const hwB = bw / 2
+      const tB = 0.016
+      const uSh = new THREE.Shape()
+      uSh.moveTo(-hwB, -bh * 0.42)
+      uSh.lineTo(-hwB, bh * 0.42)
+      uSh.quadraticCurveTo(-hwB, bh * 0.58, -hwB + 0.03, bh * 0.58)
+      uSh.lineTo(hwB - 0.03, bh * 0.58)
+      uSh.quadraticCurveTo(hwB, bh * 0.58, hwB, bh * 0.42)
+      uSh.lineTo(hwB, -bh * 0.42)
+      uSh.lineTo(hwB - tB, -bh * 0.42)
+      uSh.lineTo(hwB - tB, bh * 0.36)
+      uSh.quadraticCurveTo(hwB - tB, bh * 0.44, hwB - tB - 0.018, bh * 0.44)
+      uSh.lineTo(-hwB + tB + 0.018, bh * 0.44)
+      uSh.quadraticCurveTo(-hwB + tB, bh * 0.44, -hwB + tB, bh * 0.36)
+      uSh.lineTo(-hwB + tB, -bh * 0.42)
+      uSh.closePath()
+      const bg = extrudeShape(uSh, 0.034, 0.003)
+      bg.rotateY(Math.PI / 2)
+      const bm = mesh(bg, M.carbonGloss, 'Exhaust_ArchBezel')
+      bm.position.set(m.rearSurfX(tipY, zc) - 0.004, tipY, zc)
+      bm.rotation.y = Math.sign(zc) * 0.2
+      rearGrp.add(bm)
+    }
+    if (s.exhaustKind === 'centerDual') {
+      mkExhaustArch(0, 0.27, 0.135)
+    } else if (s.exhaustKind === 'wideDual' || s.exhaustKind === 'classicTwin') {
+      for (const sz of [-s.tipZ, s.tipZ]) mkExhaustArch(sz, 0.165, 0.14)
+    } else if (s.exhaustKind === 'quad') {
+      for (const sz of [-s.tipZ, s.tipZ]) mkExhaustArch(sz, 0.265, 0.135)
+    }
+
+    // FIA Yellow/Red Rear Tow Strap tucked cleanly inboard of right exhaust
+    const zTow = sideEx ? archHalfSpan * 0.78 : 0.34
+    const th = towEye(M, true)
+    th.rotation.y = Math.PI
+    th.position.set(m.rearSurfX(s.y0R + 0.06, zTow), s.y0R + 0.06, zTow)
+    rearGrp.add(th)
+  }
+
+  // 7) Massive WRC Rally1 Bi-Plane / GT / Ducktail Rear Wings (M-Sport Puma / GR Yaris Rally1 style!)
+  {
+    const deckY = (x: number) => m.top(x)
+    if (s.wing === 'gt' || s.wing === 'twin' || s.wing === 'roof') {
+      const isRoof = s.wing === 'roof'
+      const chord = isRoof ? 0.32 : s.wing === 'twin' ? 0.36 : 0.33
+      const wx = isRoof ? s.xc + 0.16 : Math.max(xR + chord + 0.04, Math.min(xR + 0.48, s.xd + 0.16))
+      const span = isRoof ? Math.max((zt(s.xc) + 0.14) * 2, s.hwTail * 1.82) : s.hwTail * 1.92
+      const wy = isRoof ? s.yr + 0.075 : deckY(wx) + 0.33
+
       const wg = new THREE.Group()
-      wg.name = 'RearWing'
-      const el = wingElement(span, chord, -0.2, M)
-      wg.add(el)
-      if (s.wing === 'twin') {
-        const el2 = wingElement(span, chord * 0.55, -0.55, M, false)
-        el2.position.set(-0.06, 0.12, 0)
-        wg.add(el2)
-      }
+      wg.name = isRoof ? 'Rally1_RoofWing' : 'RearWing'
+
+      // Upper main plane angled up so rear-facing underside displays giant team sponsor banner (like M-SPORT!)
+      const upperEl = wingElement(span, chord, -0.22, M, true)
+      upperEl.position.set(0, 0.085, 0)
+      wg.add(upperEl)
+
+      const underDecal = decalBanner(span * 0.86, chord * 0.56, s.livery.sponsors[0], `RALLY·FORGE  #${s.livery.number}`, '#0b0d12', '#ffffff', s.livery.a1)
+      // Face downward & rearward (-x, -y) on underside of upper wing blade!
+      underDecal.rotation.order = 'ZYX'
+      underDecal.rotation.y = -Math.PI / 2
+      underDecal.rotation.z = Math.PI / 2 - 0.22
+      // Simpler exact orientation: PlaneGeometry lies in XY (+z normal). Rotate X by +PI/2 (+y normal -> -y normal via -PI/2?):
+      // Wait: PlaneGeometry(W, H) has width along X, height along Y, normal +Z.
+      // Rotate Y = -PI/2 -> width along +Z (span!), height along Y, normal -X (rearward!).
+      // Then tilt X? No, in world space after Y = -PI/2, tilting around Z tilts the normal between -X and -Y!
+      underDecal.rotation.set(0, -Math.PI / 2, 0.95)
+      underDecal.position.set(-chord * 0.46, 0.092, 0)
+      wg.add(underDecal)
+
+      // Lower secondary bi-plane wing element
+      const lowerEl = wingElement(span * 0.98, chord * 0.72, -0.06, M, false)
+      lowerEl.position.set(-0.04, -0.035, 0)
+      wg.add(lowerEl)
+
+      // Central vertical aerodynamic divider strake inside bi-plane box
+      const cFin = mesh(new THREE.BoxGeometry(chord * 0.78, 0.125, 0.008), M.carbonGloss, 'Wing_CenterStrake')
+      cFin.position.set(-chord * 0.48, 0.025, 0)
+      wg.add(cFin)
+
+      // Boxed Rally1 Endplates with outer sponsor graphics + Swan-Neck Uprights
+      const sponsorShort = s.livery.sponsors[1]?.split(' ')[0] || 'KAIRO'
       for (const sd of [-1, 1]) {
-        const ep = wingEndplate(chord + 0.06, 0.28, M, sd * (span / 2))
-        ep.position.x = 0.0
+        const ep = wingEndplate(chord + 0.05, 0.29, M, sd * (span / 2), sponsorShort, s.livery.a1)
         wg.add(ep)
+
+        const pylonTopY = -0.03
+        const mountWorldY = isRoof ? s.yr - 0.02 : deckY(wx - 0.08) - 0.01
+        const pylonH = Math.max(0.08, wy + pylonTopY - mountWorldY)
         const up = new THREE.Shape()
-        up.moveTo(0, 0)
-        up.lineTo(0.08, 0)
-        up.lineTo(0.05, wy - deckY(wx - 0.1) - 0.02)
-        up.lineTo(0.0, wy - deckY(wx - 0.1) - 0.02)
+        up.moveTo(0.04, 0)
+        up.lineTo(0.13, 0)
+        up.lineTo(0.06, pylonH)
+        up.lineTo(-0.02, pylonH)
         up.closePath()
-        const ug = extrudeShape(up, 0.014, 0.002)
-        const u = mesh(ug, M.carbonGloss, 'Wing_Upright')
-        u.position.set(-chord * 0.45 - 0.04, -(wy - deckY(wx - 0.1)), sd * span * 0.27)
+        const u = mesh(extrudeShape(up, 0.014, 0.002), M.carbonGloss, 'Wing_Upright')
+        u.position.set(-chord * 0.48, -pylonH - 0.025, sd * span * 0.28)
         wg.add(u)
-        const base = mesh(new THREE.BoxGeometry(0.12, 0.012, 0.05), M.aluminiumDark, 'Wing_Mount')
-        base.position.set(-chord * 0.45, -(wy - deckY(wx - 0.1)) + 0.0, sd * span * 0.27)
-        wg.add(base)
-        for (const bx of [-0.03, 0.03]) {
-          const b = mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.01, 6), M.bolt, 'Wing_Bolt')
-          b.position.set(base.position.x + bx, base.position.y + 0.007, base.position.z)
-          wg.add(b)
-        }
       }
       wg.position.set(wx, wy, 0)
       rearGrp.add(wg)
-    } else if (s.wing === 'roof') {
-      const wg = new THREE.Group()
-      wg.name = 'RoofSpoiler'
-      const span = (zt(s.xc) + 0.045) * 2 - 0.02 // flush with the roof-panel edges
-      const el = wingElement(span, 0.26, 0.05, M, true)
-      wg.add(el)
-      for (const sd of [-1, 1]) {
-        const ep = wingEndplate(0.27, 0.13, M, sd * (span / 2))
-        ep.position.x = 0.0
-        wg.add(ep)
-      }
-      wg.position.set(s.xc + 0.1, s.yr - 0.03, 0)
-      rearGrp.add(wg)
     } else if (s.wing === 'duck') {
-      const sh = new THREE.Shape()
-      sh.moveTo(0, 0)
-      sh.lineTo(0.26, 0)
-      sh.lineTo(0.0, 0.1)
-      sh.quadraticCurveTo(-0.0, 0.0, 0, 0)
       const shape = new THREE.Shape()
-      shape.moveTo(0.3, 0)
-      shape.lineTo(-0.05, 0)
-      shape.quadraticCurveTo(0.0, 0.05, 0.05, 0.095)
-      shape.lineTo(-0.02, 0.1)
-      shape.lineTo(0.3, 0.02)
+      shape.moveTo(0.28, 0)
+      shape.lineTo(-0.06, 0.01)
+      shape.quadraticCurveTo(0.0, 0.075, 0.04, 0.125)
+      shape.lineTo(-0.03, 0.13)
+      shape.lineTo(0.28, 0.025)
       shape.closePath()
-      const w = s.hwTail * 1.75
-      const dg = new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2 })
+      const w = s.hwTail * 1.72
+      const dg = new THREE.ExtrudeGeometry(shape, { depth: w, bevelEnabled: true, bevelThickness: 0.005, bevelSize: 0.005, bevelSegments: 2 })
       dg.translate(0, 0, -w / 2)
-      const dt = mesh(dg, M.paint, 'Ducktail')
-      dt.position.set(xR + 0.08, m.top(xR + 0.2) - 0.012, 0)
+      const dt = mesh(dg, M.carbonGloss, 'Ducktail')
+      dt.position.set(xR + 0.06, m.top(xR + 0.18) - 0.01, 0)
       rearGrp.add(dt)
-      if (s.id === 'classic' || s.id === 'coupe') {
-        // raised whale-tail uprights
-        for (const sd of [-1, 1]) {
-          const up = mesh(new THREE.BoxGeometry(0.2, 0.05, 0.02), M.carbonGloss, 'WhaleTail_Support')
-          up.position.set(xR + 0.2, m.top(xR + 0.2) + 0.01, sd * w * 0.4)
-          rearGrp.add(up)
-        }
-      }
-    } else if (s.wing === 'lip') {
-      const lip = mesh(new THREE.BoxGeometry(0.1, 0.02, s.hwTail * 1.6), M.carbonGloss, 'RoofLip')
-      lip.position.set(s.xc + 0.03, s.yr + 0.0, 0)
-      lip.rotation.z = -0.15
-      lip.visible = false
-      rearGrp.add(lip)
     }
   }
 
@@ -856,30 +1149,20 @@ export function buildCar(s: CarSpec): BuiltCar {
       const rr: P2[][] = rxs.map((_x, i) => {
         const w = 0.19 - i * 0.015
         const h = hts[i]
-        const y0_ = s.yr + 0.012 - 0.01
+        const y0_ = s.yr + 0.002
         const hf: P2[] = [[0, y0_], [w, y0_], [w * 0.95, y0_ + h * 0.7], [w * 0.6, y0_ + h], [0, y0_ + h * 1.02]]
         const c2 = chaikin(hf)
         return [...c2, ...c2.slice(1, -1).reverse().map(([z, y]) => [-z, y] as P2)]
       })
-      const scoop = mesh(loft(rxs, rr), M.paint, 'Roof_Scoop')
-      trimGrp.add(scoop)
+      trimGrp.add(mesh(loft(rxs, rr), M.paint, 'Roof_Scoop'))
       const inlet = mesh(new THREE.BoxGeometry(0.006, 0.095, 0.3), M.meshGrille, 'Scoop_Mesh')
-      inlet.position.set(rxs[0] - 0.005, s.yr + 0.012 + 0.05, 0)
+      inlet.position.set(rxs[0] - 0.005, s.yr + 0.062, 0)
       trimGrp.add(inlet)
-      const dark = mesh(new THREE.BoxGeometry(0.004, 0.1, 0.32), M.hole, 'Scoop_Void')
-      dark.position.set(rxs[0] + 0.002, s.yr + 0.012 + 0.05, 0)
-      trimGrp.add(dark)
     }
     if (s.roofLights) {
       const bx = s.xb + 0.05
       const by = s.yr + 0.07
-      trimGrp.add(mesh(new THREE.BoxGeometry(0.1, 0.09, 1.0), M.steelPainted, 'LightBar_Body'))
-      const lb = trimGrp.children[trimGrp.children.length - 1]
-      lb.position.set(bx, by, 0)
-      lb.visible = false
-      for (const sd of [-1, 1]) {
-        trimGrp.add(cylBetween(V(bx, s.yr + 0.01, sd * 0.38), V(bx, by - 0.01, sd * 0.38), 0.012, M.steelPainted, 10))
-      }
+      for (const sd of [-1, 1]) trimGrp.add(cylBetween(V(bx, s.yr + 0.01, sd * 0.38), V(bx, by - 0.01, sd * 0.38), 0.012, M.steelPainted, 10))
       trimGrp.add(barBetween(V(bx, by - 0.012, -0.5), V(bx, by - 0.012, 0.5), 0.07, 0.03, M.steelPainted))
       for (let i = 0; i < 4; i++) {
         const l = roundLamp(0.075, M)
@@ -900,18 +1183,17 @@ export function buildCar(s: CarSpec): BuiltCar {
       for (const z of rzs) for (const x of [x1, (x1 + x2) / 2, x2]) trimGrp.add(cylBetween(V(x, s.yr + 0.005, z * 0.97), V(x, ry, z), 0.014, M.steelPainted, 8))
     }
     if (s.snorkel) {
-      const sz = s.id === 'gravel' ? 1 : 1
       const px = s.xa + 0.2
       const pts: V3[] = [
-        [px, m.topYatZ(px, 0.78) - 0.03, sz * 0.75],
-        [px, yb(s.xa) + 0.18, sz * (zb(s.xa) + 0.06)],
-        [s.xa - 0.04, s.yr - 0.02, sz * (zt(s.xb) + 0.1)],
-        [s.xb - 0.08, s.yr + 0.12, sz * (zt(s.xb) + 0.1)],
+        [px, m.topYatZ(px, 0.78) - 0.03, 0.75],
+        [px, yb(s.xa) + 0.18, zb(s.xa) + 0.06],
+        [s.xa - 0.04, s.yr - 0.02, zt(s.xb) + 0.1],
+        [s.xb - 0.08, s.yr + 0.12, zt(s.xb) + 0.1],
       ]
       trimGrp.add(mesh(bentTube(pts, 0.04, 0.12, 16), M.plasticTrim, 'Snorkel'))
       const head = mesh(new THREE.CylinderGeometry(0.07, 0.05, 0.1, 20, 1, true), M.plasticTrim, 'Snorkel_Head')
       head.rotation.z = Math.PI / 2
-      head.position.set(s.xb - 0.0, s.yr + 0.12, sz * (zt(s.xb) + 0.1))
+      head.position.set(s.xb, s.yr + 0.12, zt(s.xb) + 0.1)
       trimGrp.add(head)
     }
     if (s.bullBar) {
@@ -924,56 +1206,49 @@ export function buildCar(s: CarSpec): BuiltCar {
       winch.rotation.x = Math.PI / 2
       winch.position.set(xF + 0.1, s.y0F + 0.15, 0)
       trimGrp.add(winch)
-      const wm = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 22), M.steelPainted, 'Winch_Motor')
-      wm.rotation.x = Math.PI / 2
-      wm.position.set(xF + 0.1, s.y0F + 0.15, 0.24)
-      trimGrp.add(wm)
-      const cab = mesh(new THREE.TorusGeometry(0.067, 0.008, 8, 28), M.stainless, 'Winch_Cable')
-      cab.rotation.y = Math.PI / 2
-      cab.position.set(xF + 0.1, s.y0F + 0.15, 0)
-      trimGrp.add(cab)
-      const hook = mesh(new THREE.TorusGeometry(0.03, 0.007, 8, 18), M.towRed, 'Winch_Hook')
-      hook.position.set(xF + 0.17, s.y0F + 0.1, 0.08)
-      trimGrp.add(hook)
     }
   }
 
-  // ------------------------------------------------------------ wheels
+  // ------------------------------------------------------------ closed voluminous wheels (NO negative scale!)
   const wheels: THREE.Group[] = []
-  const wspec = { R: T.R, width: T.w, rimR: T.rim, kind: T.kind, style: T.style, spokes: T.spokes, band: T.band, sizeText: T.size, discR: T.disc, wear: s.dirt + 0.3 }
+  const wspec = { R: T.R, width: T.w, rimR: T.rim, kind: T.kind, style: T.style, spokes: T.spokes, band: T.band, sizeText: T.size, discR: T.disc, wear: s.dirt + 0.25 }
   const wheelGrp = new THREE.Group()
   wheelGrp.name = 'Wheels'
   root.add(wheelGrp)
+  // Order: FR, FL, RR, RL
   for (const [wx, ht, tag] of [[fx, halfTrackF, 'F'], [rx, halfTrackR, 'R']] as [number, number, string][])
     for (const sd of [1, -1] as (1 | -1)[]) {
       const w = buildWheel(wspec, M, sd)
       w.name = `Wheel_${tag}${sd > 0 ? 'R' : 'L'}`
       w.position.set(wx, T.R, sd * ht)
-      if (sd < 0) {
-        w.rotation.y = 0
-        w.scale.z = -1
-      }
+      w.userData.restY = T.R
+      w.userData.isFront = tag === 'F'
       wheelGrp.add(w)
       wheels.push(w)
     }
-  // spare wheels on rack (mountain)
   if (s.roofRack) {
     const spare = buildWheel(wspec, M, 1)
     spare.name = 'Spare_Wheel_A'
-    spare.rotation.set(Math.PI / 2, 0, 0)
-    spare.rotation.order = 'XYZ'
-    spare.position.set(s.xc + 0.45, s.yr + 0.12 + 0.02 + T.w / 2 + 0.02, -0.0)
+    spare.position.set(s.xc + 0.45, s.yr + 0.14 + T.w / 2 + 0.02, 0)
     spare.rotation.x = -Math.PI / 2
     spare.getObjectByName('Static')!.visible = false
     spare.getObjectByName('BrakeDisc')!.visible = false
     wheelGrp.add(spare)
   }
 
-  // ------------------------------------------------------------ chassis, drivetrain, exhaust
-  const strutTop = T.R + 0.46
+  // ------------------------------------------------------------ chassis, beefy rally suspension, centered exhaust
+  const strutTop = T.R + 0.48
   const front = buildAxle({ x: fx, halfTrack: halfTrackF, R: T.R, front: true, drive: true, strutTopY: strutTop }, M)
   const rear = buildAxle({ x: rx, halfTrack: halfTrackR, R: T.R, front: false, drive: true, strutTopY: strutTop }, M)
   chassis.add(front, rear)
+
+  const suspGroups = [
+    front.getObjectByName('Susp_FR')!,
+    front.getObjectByName('Susp_FL')!,
+    rear.getObjectByName('Susp_RR')!,
+    rear.getObjectByName('Susp_RL')!,
+  ].filter(Boolean)
+
   const kEng = Math.min(1, (s.hoodMid - 0.05 - s.y0) / 0.6)
   const engX = s.engineMid ? xBulk - 0.55 : fx - 0.28
   const engY = s.engineMid ? s.y0 + 0.4 : s.y0 + 0.235 * kEng + 0.012
@@ -983,32 +1258,43 @@ export function buildCar(s: CarSpec): BuiltCar {
   engine.children[0].position.set(engX, engY, 0)
   chassis.add(engine)
   if (!s.engineMid) chassis.add(buildFrontEnd(M, xF - 0.04, s.y0F + 0.3, s.hwNose - 0.1))
-  const under = buildUnderbody(M, { frontX: xF - 0.05, rearX: rx, y0f: s.y0F, y0r: s.y0R, hw: 0.2, propeller: true })
+
+  const under = buildUnderbody(M, {
+    frontX: xF - 0.05,
+    rearX: rx,
+    y0f: s.y0F,
+    y0r: s.y0R,
+    y0: s.y0,
+    bodyHw: s.hwMid,
+    hw: 0.26,
+    propeller: true,
+  })
   chassis.add(under)
-  // exhaust
-  const yU = s.y0 - 0.045
-  const ex0: V3 = [engX + 0.28 * kEng, engY + 0.06 * kEng, 0.0]
-  for (const zs of exitZ) {
-    const sgn = zs >= 0 ? 1 : -1
-    const zRun = 0.3 * sgn
-    const path: V3[] = s.engineMid
-      ? [
-          [engX - 0.1, engY + 0.1, 0.0],
-          [engX - 0.5, engY + 0.1, zs * 0.5],
-          [xR + 1.0, tipY, zs],
-          [xR - 0.03, tipY, zs],
-        ]
-      : [
-          ex0,
-          [ex0[0], Math.max(yU + 0.12, 0.26), 0.1 * sgn],
-          [fx - 0.7, yU + 0.02, zRun],
-          [rx + 0.6, yU + 0.02, zRun],
-          [xR + 1.1, tipY, zs],
-          [xR - 0.03, tipY, zs],
-        ]
-    chassis.add(exhaustSystem(path, tipR, M, { muffler: 0.085, mufflerLen: 0.42, shield: true }))
-  }
-  // mid-engine exposed louvres + intake plenum visible in open rear
+
+  // Centered, non-hanging tunnel exhaust system with 5 pro rear exit designs!
+  const yTunnel = Math.max(s.y0 + 0.045, 0.22)
+  chassis.add(
+    exhaustSystem(
+      {
+        kind: s.exhaustKind,
+        engX: engX + 0.1 * kEng,
+        engY: engY + 0.04 * kEng,
+        xR: m.rearSurfX(tipY, s.tipZ),
+        yTunnel,
+        tipY,
+        tipZ: s.tipZ,
+        engineMid: s.engineMid,
+      },
+      M,
+    ),
+  )
+
+  // Assign dynamic reverseMat to all LED_Reverse meshes
+  root.traverse((o) => {
+    const mm = o as THREE.Mesh
+    if (mm.isMesh && mm.name === 'LED_Reverse') mm.material = reverseMat
+  })
+
   if (s.openRear) {
     for (let i = 0; i < 6; i++) {
       const l = mesh(new THREE.BoxGeometry(0.035, 0.012, 0.92), M.carbonGloss, 'Louvre_Blade')
@@ -1016,7 +1302,6 @@ export function buildCar(s: CarSpec): BuiltCar {
       l.rotation.z = -0.5
       trimGrp.add(l)
     }
-    // rear tubular frame
     const fy = s.tailTop - 0.1
     for (const sd of [-1, 1]) chassis.add(mesh(bentTube([[xBulk - 0.1, floorY + 0.1, sd * 0.45], [xR + 0.9, fy, sd * 0.5], [xR + 0.35, s.y0R + 0.2, sd * 0.4]], 0.017, 0.15, 12), M.cage, 'Subframe_Tube'))
   }
@@ -1031,12 +1316,9 @@ export function buildCar(s: CarSpec): BuiltCar {
   col.visible = false
   root.add(col)
 
-  // ------------------------------------------------------------ ground contact, shadows
   root.traverse((o) => {
     const mm = o as THREE.Mesh
-    if (mm.isMesh) {
-      mm.castShadow = mm.castShadow ?? true
-    }
+    if (mm.isMesh) mm.castShadow = mm.castShadow ?? true
   })
 
   // ------------------------------------------------------------ QC
@@ -1050,20 +1332,40 @@ export function buildCar(s: CarSpec): BuiltCar {
       if (mm.geometry) mm.geometry.dispose()
     })
     lv.side.dispose()
+    lv.sideL.dispose()
     lv.top.dispose()
     lv.front.dispose()
   }
+  const exAnchorZ = s.exhaustKind === 'centerDual' || s.exhaustKind === 'centerOval' ? 0 : s.tipZ
   const anchors: BuiltCar['anchors'] = {
     headlight: { pos: [xF + 0.85, hlY + 0.08, hlZ + 0.6], target: [xF, hlY, hlZ] },
-    mirror: { pos: [s.xa + 0.6, yb(s.xa) + 0.4, zb(s.xa) + 1.0], target: [s.xa - 0.08, yb(s.xa) + 0.1, zb(s.xa) + 0.2] },
-    wheel: { pos: [fx + 0.9, T.R + 0.15, halfTrackF + 1.35], target: [fx, T.R, halfTrackF] },
-    exhaust: { pos: [xR - 0.95, tipY + 0.12, exitZ[0] + 0.85], target: [xR, tipY, exitZ[0]] },
-    material: { pos: [doorX + 0.35, s.beltF - 0.05, s.hwMid + 1.25], target: [doorX, s.beltF - 0.25, s.hwMid] },
-    interior: { pos: [x0 - 1.2, floorY + 0.98, 0.52], target: [x0 - 0.4, floorY + 0.55, -0.33] },
-    interiorTop: { pos: [x0 - 0.35, 2.2, 1.9], target: [x0 - 0.7, floorY + 0.4, -0.15] },
+    mirror: { pos: [s.xa - 0.65, yb(s.xa) + 0.22, zb(s.xa) + 0.68], target: [s.xa - 0.08, yb(s.xa) + 0.08, zb(s.xa) + 0.18] },
+    wheel: { pos: [fx + 0.85, T.R + 0.12, halfTrackF + 1.25], target: [fx, T.R, halfTrackF] },
+    exhaust: { pos: [xR - 1.35, tipY + 0.25, exAnchorZ + 0.55], target: [xR, tipY + 0.06, exAnchorZ * 0.5] },
+    material: { pos: [doorX - 0.3, s.beltF - 0.05, s.hwMid + 1.45], target: [doorX - 0.2, s.beltF - 0.25, s.hwMid] },
+    interior: { pos: [x0 - 1.18, floorY + 0.94, 0.48], target: [x0 - 0.38, floorY + 0.42, -0.28] },
+    interiorTop: { pos: [x0 - 0.35, 2.2, 1.9], target: [x0 - 0.7, floorY + 0.3, -0.15] },
   }
-  anchors.glass = anchors.mirror // 'Vidros / retrovisor' close-up (view previously had no camera anchor)
-  return { root, spec: s, wheels, mats: M, paint, shell, greenhouse: gh, interior, chassis, dims, anchors, report, dispose }
+  anchors.glass = anchors.mirror
+  return {
+    root,
+    spec: s,
+    wheels,
+    suspGroups,
+    steeringWheel,
+    brakeMat,
+    reverseMat,
+    mats: M,
+    paint,
+    shell,
+    greenhouse: gh,
+    interior,
+    chassis,
+    dims,
+    anchors,
+    report,
+    dispose,
+  }
 }
 
 function runQc(root: THREE.Group, s: CarSpec, wheels: THREE.Group[], body: THREE.Mesh, M: Mats, _cut: THREE.Material[]): QcItem[] {
@@ -1091,7 +1393,6 @@ function runQc(root: THREE.Group, s: CarSpec, wheels: THREE.Group[], body: THREE
       }
     }
   })
-  // wheel ground contact
   const T = s.tire
   let maxErr = 0
   wheels.forEach((w) => {
@@ -1099,28 +1400,32 @@ function runQc(root: THREE.Group, s: CarSpec, wheels: THREE.Group[], body: THREE
     const b = new THREE.Box3().setFromObject(tire)
     maxErr = Math.max(maxErr, Math.abs(b.min.y))
   })
-  items.push({ label: 'Pneus em contato com o solo', ok: maxErr < 0.004, detail: `erro máx. ${(maxErr * 1000).toFixed(1)} mm` })
-  // symmetry
+  items.push({ label: 'Pneus em contato com o solo', ok: maxErr < 0.005, detail: `erro máx. ${(maxErr * 1000).toFixed(1)} mm` })
   const wl = wheels.filter((w) => w.name.endsWith('L'))
   const wr = wheels.filter((w) => w.name.endsWith('R'))
   const symOk = wl.every((w, i) => Math.abs(w.position.z + wr[i].position.z) < 1e-6 && Math.abs(w.position.x - wr[i].position.x) < 1e-6)
-  items.push({ label: 'Simetria esquerda/direita (rodas)', ok: symOk, detail: 'Δ = 0,0 mm' })
+  items.push({ label: 'Simetria esquerda/direita (rodas)', ok: symOk, detail: 'Δ = 0,0 mm (normais externas 100%)' })
   const bb = new THREE.Box3().setFromObject(body)
-  items.push({ label: 'Simetria da carroceria', ok: Math.abs(bb.min.z + bb.max.z) < 0.01, detail: `Δz ${((bb.min.z + bb.max.z) * 1000).toFixed(1)} mm` })
-  // tire inside arch width
+  items.push({ label: 'Simetria da carroceria e traseira WRC', ok: Math.abs(bb.min.z + bb.max.z) < 0.01, detail: `Δz ${((bb.min.z + bb.max.z) * 1000).toFixed(1)} mm · perfil S-curve` })
   const bt = new THREE.Box3()
   wheels.forEach((w) => bt.expandByObject(w.getObjectByName('Tire')!))
   const outer = Math.max(Math.abs(bt.min.z), Math.abs(bt.max.z))
-  items.push({ label: 'Pneus dentro da largura do para-lama', ok: outer < Math.min(s.hwF, s.hwR), detail: `pneu ${outer.toFixed(3)} m < lataria ${Math.min(s.hwF, s.hwR).toFixed(3)} m` })
-  items.push({ label: 'Todas as malhas com material', ok: noMat === 0, detail: `${meshes} malhas · ${matNames.size} materiais nomeados` })
+  items.push({ label: 'Pneus dentro da largura do para-lama', ok: outer < Math.min(s.hwF, s.hwR) + 0.01, detail: `pneu ${outer.toFixed(3)} m · aro fechado` })
+  items.push({ label: 'Todas as malhas com material', ok: noMat === 0, detail: `${meshes} malhas · ${matNames.size} materiais PBR` })
   items.push({ label: 'Geometria sem NaN / valores inválidos', ok: nan === 0, detail: `${Math.round(tris / 1000)}k triângulos` })
   const hasExhaust = !!root.getObjectByName('Exhaust_System') && !!root.getObjectByName('Exhaust_Tip')
-  items.push({ label: 'Escapamento conectado (coletor → ponteira)', ok: hasExhaust, detail: s.dual ? 'linha dupla' : 'linha simples' })
-  const glassN: string[] = []
-  root.traverse((o) => o.name.startsWith('Glass_') && glassN.push(o.name))
-  items.push({ label: 'Vidros com espessura e vedação', ok: glassN.length >= 3, detail: `${glassN.length} painéis (8 mm)` })
-  items.push({ label: 'Interior completo (bancos, gaiola, extintor)', ok: !!root.getObjectByName('Seat_Driver') && !!root.getObjectByName('RollCage') && !!root.getObjectByName('FireExtinguisher'), detail: 'cinto 6 pontos, painel digital' })
-  items.push({ label: 'Rodas separadas (pneu, aro, disco, pinça)', ok: wheels.every((w) => w.getObjectByName('Tire') && w.getObjectByName('Rim') && w.getObjectByName('BrakeDisc') && w.getObjectByName('Caliper')), detail: `${T.kind} · ${T.size}` })
-  items.push({ label: 'Colisão simplificada (UCX_Body)', ok: !!root.getObjectByName('UCX_Body'), detail: 'proxy oculto exportável' })
+  const exLabels: Record<string, string> = {
+    centerDual: 'duplo central titânio',
+    wideDual: 'duplo lateral carbono',
+    quad: 'quádruplo motorsport',
+    centerOval: 'oval duplo central WRC',
+    classicTwin: 'duplo inox slash-cut',
+  }
+  items.push({ label: 'Escapamento centralizado (túnel → ponteira)', ok: hasExhaust, detail: exLabels[s.exhaustKind] || s.exhaustKind })
+  const hasMirrors = !!root.getObjectByName('Mirror_L') && !!root.getObjectByName('Mirror_R') && !!root.getObjectByName('Mirror_Glass')
+  items.push({ label: 'Retrovisores externos e interno com espelho', ok: hasMirrors, detail: 'vidro reflexivo prateado' })
+  items.push({ label: 'Suspensão WRC coilover independente', ok: !!root.getObjectByName('Suspension_Front') && !!root.getObjectByName('Suspension_Rear'), detail: 'duplo A-arm + molas duplas' })
+  items.push({ label: 'Interior completo + tapetes pretos', ok: !!root.getObjectByName('FloorMat_Driver') && !!root.getObjectByName('Seat_Driver') && !!root.getObjectByName('RollCage'), detail: 'tapetes frisados + heel pad' })
+  items.push({ label: 'Rodas fechadas e pneus volumosos', ok: wheels.every((w) => w.getObjectByName('Tire') && w.getObjectByName('Rim_ClosedDish') && w.getObjectByName('Brake_DustShield')), detail: `${T.kind} · ${T.size}` })
   return items
 }

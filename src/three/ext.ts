@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Mats } from './materials'
-import { barBetween, bentTube, cylBetween, extrudeShape, roundedRect, slab, type V3, v3 } from './geo'
+import { barBetween, bentTube, cylBetween, extrudeShape, roundedRect, slab, type V3 } from './geo'
 import { plateTex } from './tex'
 
 const mesh = (g: THREE.BufferGeometry, m: THREE.Material, name?: string) => {
@@ -25,234 +25,272 @@ function frameShape(w: number, h: number, r: number, t: number) {
 
 export type HeadKind = 'dual' | 'round' | 'slim' | 'quad'
 
-/** Multi-layer headlamp. local +x is forward (outwards), width along z, centred. */
+/** Corner-wrapping WRC headlamp. local +x is forward (outwards), width along z.
+ *  NOTE: extrudeX rotates Y by +PI/2, mapping shape_X -> -local_Z!
+ *  So shape_X = -zLocal guarantees 100% alignment between extruded lens/housing and internal projectors/LEDs!
+ */
 export function headlight(w: number, h: number, depth: number, kind: HeadKind, M: Mats, mirrored = false): THREE.Group {
   const g = new THREE.Group()
   g.name = 'Headlight'
-  const rad = kind === 'round' ? Math.min(w, h) / 2 : 0.025
-  const outer = kind === 'round' ? new THREE.Shape().absarc(0, 0, rad, 0, Math.PI * 2, false) : roundedRect(w, h, rad)
-  // 1 outer lens with physical thickness
-  const lens = mesh(extrudeX(outer, 0.012, 0.003), M.lensClear, 'Lens_Outer')
-  lens.position.x = -0.006
-  lens.castShadow = false
-  lens.renderOrder = 4
-  g.add(lens)
-  // 2 inner secondary lens (stepped, slightly smaller)
-  const inner = kind === 'round' ? new THREE.Shape().absarc(0, 0, rad - 0.01, 0, Math.PI * 2, false) : roundedRect(w - 0.02, h - 0.02, rad * 0.8)
-  const lens2 = mesh(extrudeX(inner, 0.004, 0.001), M.lensClear, 'Lens_Inner')
-  lens2.position.x = -0.026
-  lens2.castShadow = false
-  lens2.renderOrder = 3
-  g.add(lens2)
-  // 3 seal gasket + bezel
-  const gasket = mesh(extrudeX(frameShape(w + 0.012, h + 0.012, rad, 0.008), 0.006, 0.0008), M.rubberSeal, 'Gasket')
-  gasket.position.x = -0.003
-  g.add(gasket)
-  const bezel = mesh(extrudeX(frameShape(w + 0.03, h + 0.03, rad + 0.008, 0.012), 0.008, 0.001), M.plasticTrim, 'Bezel')
-  bezel.position.x = 0.0
-  g.add(bezel)
-  // 4 housing (rear carcass) - open box
-  const wall = 0.006
-  const hx = -depth / 2 - 0.02
-  const back = mesh(new THREE.BoxGeometry(wall, h, w), M.plasticGrey, 'Housing_Back')
-  back.position.x = -depth - 0.016
-  g.add(back)
-  for (const sy of [-1, 1]) {
-    const p = mesh(new THREE.BoxGeometry(depth, wall, w), M.plasticGrey, 'Housing_Wall')
-    p.position.set(hx, (sy * h) / 2, 0)
-    g.add(p)
+  // Front lamp sits at +xF with no 180° Y flip:
+  // Right lamp (mirrored=false, world +z): outboard corner is local +z -> outSgn = +1.
+  // Left lamp  (mirrored=true,  world -z): outboard corner is local -z -> outSgn = -1.
+  const outSgn = mirrored ? -1 : 1
+  const hw = w * 0.5
+  const hh = h * 0.5
+
+  const makeContour = (sw: number, sh: number) => {
+    if (kind === 'round') {
+      const r = Math.min(hw, hh) * sw
+      return new THREE.Shape().absarc(0, 0, r, 0, Math.PI * 2, false)
+    }
+    // Swept aggressive eagle-eye corner contour: sharp lower-inboard nose, rising swept upper-outboard fender wing!
+    // Remember: shape X = -local Z!
+    const xIn = -(-outSgn * hw * sw)
+    const xOut = -(outSgn * hw * sw)
+    const yTop = hh * sh
+    const yBot = -hh * sh
+    const s = new THREE.Shape()
+    s.moveTo(xIn, -yTop * 0.12)
+    s.quadraticCurveTo(xIn * 0.85, yTop * 0.78, 0, yTop * 0.92)
+    s.quadraticCurveTo(xOut * 0.75, yTop * 1.06, xOut * 1.02, yTop * 0.55)
+    s.quadraticCurveTo(xOut * 1.06, -yTop * 0.25, xOut * 0.72, yBot * 0.95)
+    s.quadraticCurveTo(0, yBot * 1.02, xIn * 0.88, yBot * 0.72)
+    s.quadraticCurveTo(xIn * 1.04, yBot * 0.35, xIn, -yTop * 0.12)
+    return s
   }
-  for (const sz of [-1, 1]) {
-    const p = mesh(new THREE.BoxGeometry(depth, h, wall), M.plasticGrey, 'Housing_Wall')
-    p.position.set(hx, 0, (sz * w) / 2)
-    g.add(p)
-  }
-  // 5 chrome reflector backdrop (stepped panels)
-  const refl = mesh(new THREE.BoxGeometry(0.004, h * 0.86, w * 0.94), M.reflector, 'Reflector_Backplate')
-  refl.position.x = -depth - 0.008
-  g.add(refl)
-  // 6 projector units
-  const n = kind === 'round' ? 1 : kind === 'slim' ? 2 : kind === 'quad' ? 2 : 2
-  const unitR = kind === 'round' ? rad * 0.62 : Math.min(h * 0.36, w / (n * 2.2))
+
+  // 1) Stealth dark carbon/black deep housing shell (replaces washed-out grey box!)
+  const housingGeo = extrudeX(makeContour(1.06, 1.08), depth + 0.02, 0.006)
+  housingGeo.translate(-depth * 0.5 - 0.008, 0, 0)
+  g.add(mesh(housingGeo, M.carbonGloss, 'Headlight_Housing'))
+
+  const innerVoid = extrudeX(makeContour(0.96, 0.96), 0.016, 0.002)
+  innerVoid.translate(-0.014, 0, 0)
+  g.add(mesh(innerVoid, M.hole, 'Headlight_DarkInterior'))
+
+  // 2) Twin Bi-LED Crystal Projectors + Angel-Eye Halos
+  const n = kind === 'round' ? 1 : 2
+  const unitR = kind === 'round' ? Math.min(hw, hh) * 0.62 : Math.min(h * 0.31, w * 0.2)
   for (let i = 0; i < n; i++) {
-    const zc = n === 1 ? 0 : (i - (n - 1) / 2) * (w * 0.44)
-    const yc = kind === 'slim' ? h * 0.05 : -h * 0.04
+    const zc = n === 1 ? 0 : (i === 0 ? -outSgn : outSgn) * (w * 0.21)
+    const yc = n === 1 ? 0 : i === 1 ? hh * 0.05 : -hh * 0.04
     const u = new THREE.Group()
     u.name = 'Projector'
-    // parabolic reflector bowl (lathe)
-    const pts: THREE.Vector2[] = []
-    for (let k = 0; k <= 14; k++) {
-      const t = k / 14
-      pts.push(new THREE.Vector2(0.006 + unitR * t, -(1 - t * t) * (depth * 0.55)))
-    }
-    const bowl = new THREE.LatheGeometry(pts, 36)
-    bowl.rotateZ(-Math.PI / 2)
-    const bowlM = M.reflector.clone()
-    bowlM.side = THREE.DoubleSide
-    u.add(mesh(bowl, bowlM, 'Reflector_Bowl'))
-    // barrel + shutter
-    const barrel = mesh(new THREE.CylinderGeometry(unitR * 0.58, unitR * 0.66, depth * 0.45, 28), M.aluminiumDark, 'Projector_Barrel')
+
+    const barrel = mesh(new THREE.CylinderGeometry(unitR * 0.68, unitR * 0.78, 0.045, 28), M.aluminiumDark, 'Projector_Shroud')
     barrel.rotation.z = Math.PI / 2
-    barrel.position.x = -depth * 0.15
+    barrel.position.x = -0.022
     u.add(barrel)
-    // projector lens
-    const pl = mesh(new THREE.SphereGeometry(unitR * 0.58, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.32), M.lensClear, 'Projector_Lens')
+
+    const bezelRing = mesh(new THREE.TorusGeometry(unitR * 0.72, 0.0045, 10, 32), M.chrome, 'Projector_Ring')
+    bezelRing.rotation.y = Math.PI / 2
+    bezelRing.position.x = -0.002
+    u.add(bezelRing)
+
+    const halo = mesh(new THREE.TorusGeometry(unitR * 0.82, 0.004, 8, 32), M.ledWhite, 'LED_Halo')
+    halo.rotation.y = Math.PI / 2
+    halo.position.x = -0.004
+    u.add(halo)
+
+    // Glowing crystal projector dome
+    const pl = mesh(new THREE.SphereGeometry(unitR * 0.56, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.42), M.ledWhite, 'Projector_Core')
     pl.rotation.z = -Math.PI / 2
-    pl.scale.set(0.9, 1, 1)
-    pl.position.x = -depth * 0.2 + 0.006
-    pl.renderOrder = 3
+    pl.position.x = -0.008
     u.add(pl)
-    const ring = mesh(new THREE.TorusGeometry(unitR * 0.74, 0.0042, 8, 36), M.ledWhite, 'LED_Halo')
-    ring.rotation.y = Math.PI / 2
-    ring.position.x = -depth * 0.1
-    u.add(ring)
-    const ring2 = mesh(new THREE.TorusGeometry(unitR * 0.62, 0.003, 8, 36), M.stainless, 'Projector_Retainer')
-    ring2.rotation.y = Math.PI / 2
-    ring2.position.x = -depth * 0.1 + 0.008
-    u.add(ring2)
-    // bracket + screws
-    for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
-      const s = mesh(new THREE.CylinderGeometry(0.0025, 0.0025, 0.01, 8), M.bolt, 'Fixing_Screw')
-      s.rotation.z = Math.PI / 2
-      s.position.set(-depth * 0.26, Math.cos(a) * unitR * 0.84, Math.sin(a) * unitR * 0.84)
-      u.add(s)
-    }
-    u.position.set(-0.022, yc, zc)
+
+    u.position.set(0.004, yc, zc)
     g.add(u)
   }
-  // 7 divider between projectors + LED DRL elements
-  if (n > 1) {
-    const div = mesh(new THREE.BoxGeometry(depth * 0.9, h * 0.8, 0.004), M.plasticTrim, 'Divider')
-    div.position.set(-depth * 0.5 - 0.01, 0, 0)
-    g.add(div)
-  }
-  const nLed = kind === 'round' ? 0 : 9
-  for (let i = 0; i < nLed; i++) {
-    const t = (i / (nLed - 1) - 0.5) * (w * 0.84)
-    const led = mesh(new THREE.BoxGeometry(0.004, h * 0.065, w * 0.05), M.ledWhite, 'LED_DRL')
-    led.position.set(-0.03, h * 0.38, t)
-    g.add(led)
-  }
-  // turn signal strip (amber) + support rail
-  if (kind !== 'round') {
-    const rail = mesh(new THREE.BoxGeometry(0.006, 0.006, w * 0.88), M.chrome, 'Support_Rail')
-    rail.position.set(-0.034, h * 0.3, 0)
-    g.add(rail)
-    const amber = mesh(new THREE.BoxGeometry(0.004, h * 0.07, w * 0.4), M.ledAmber, 'LED_Turn')
-    amber.position.set(-0.034, -h * 0.4, mirrored ? w * 0.15 : -w * 0.15)
-    g.add(amber)
-  }
-  return g
-}
 
-/** Tail lamp: translucent lens, chrome reflector, ribs, LED rows. local +x = outward (rearwards if rotated by caller) */
-export function taillight(w: number, h: number, depth: number, M: Mats): THREE.Group {
-  const g = new THREE.Group()
-  g.name = 'Taillight'
-  const outer = roundedRect(w, h, 0.02)
-  const lens = mesh(extrudeX(outer, 0.012, 0.003), M.lensRed, 'Lens_Red')
-  lens.position.x = -0.006
+  // 3) WRC Corner-Hugging Ice-White LED DRL Boomerang Blade + Amber Turn Strip
+  if (kind !== 'round') {
+    const drlPts: V3[] = [
+      [0.008, -hh * 0.46, -outSgn * hw * 0.78],
+      [0.009, -hh * 0.66, 0],
+      [0.01, -hh * 0.58, outSgn * hw * 0.68],
+      [0.01, hh * 0.42, outSgn * hw * 0.88],
+      [0.009, hh * 0.68, outSgn * hw * 0.35],
+    ]
+    g.add(mesh(bentTube(drlPts, 0.0075, 0.03, 10, 36), M.ledWhite, 'LED_DRL_Blade'))
+
+    const turnPts: V3[] = [
+      [0.008, hh * 0.52, -outSgn * hw * 0.72],
+      [0.009, hh * 0.66, -outSgn * hw * 0.05],
+    ]
+    g.add(mesh(bentTube(turnPts, 0.006, 0.02, 8, 20), M.ledAmber, 'LED_Turn'))
+  }
+
+  // 4) Flush Clear Polycarbonate Aerodynamic Outer Lens Dome
+  const lensGeo = extrudeX(makeContour(1.0, 1.0), 0.009, 0.004)
+  lensGeo.translate(0.014, 0, 0)
+  const lens = mesh(lensGeo, M.lensClear, 'Lens_Outer')
   lens.castShadow = false
   lens.renderOrder = 4
   g.add(lens)
-  const bezel = mesh(extrudeX(frameShape(w + 0.025, h + 0.025, 0.026, 0.01), 0.007, 0.001), M.plasticTrim, 'Bezel')
-  g.add(bezel)
-  const wall = 0.005
-  const back = mesh(new THREE.BoxGeometry(wall, h, w), M.plasticGrey, 'Housing_Back')
-  back.position.x = -depth - 0.012
-  g.add(back)
-  const refl = mesh(new THREE.BoxGeometry(0.004, h * 0.9, w * 0.94), M.reflector, 'Reflector')
-  refl.position.x = -depth - 0.008
-  g.add(refl)
-  for (const sy of [-1, 1]) {
-    const p = mesh(new THREE.BoxGeometry(depth, wall, w), M.plasticGrey, 'Housing_Wall')
-    p.position.set(-depth / 2 - 0.01, (sy * h) / 2, 0)
-    g.add(p)
-  }
-  for (const sz of [-1, 1]) {
-    const p = mesh(new THREE.BoxGeometry(depth, h, wall), M.plasticGrey, 'Housing_Wall')
-    p.position.set(-depth / 2 - 0.01, 0, (sz * w) / 2)
-    g.add(p)
-  }
-  // dividers
-  for (const k of [-0.18, 0.18]) {
-    const d = mesh(new THREE.BoxGeometry(depth * 0.8, h * 0.9, 0.004), M.plasticTrim, 'Divider')
-    d.position.set(-depth / 2 - 0.01, 0, k * w)
-    g.add(d)
-  }
-  // LED rows
-  const geo = new THREE.SphereGeometry(0.0055, 10, 8)
-  for (let r = 0; r < 3; r++)
-    for (let i = 0; i < 12; i++) {
-      const led = mesh(geo, M.ledRed, 'LED_Brake')
-      led.position.set(-depth * 0.5, (r - 1) * h * 0.22, (i / 11 - 0.5) * w * 0.8)
-      g.add(led)
-    }
-  // reverse lamp (white) + turn (amber)
-  const rev = mesh(new THREE.CylinderGeometry(h * 0.14, h * 0.14, 0.006, 20), M.lensClear, 'Reverse_Lens')
-  rev.rotation.z = Math.PI / 2
-  rev.position.set(-0.02, 0, w * 0.34)
-  g.add(rev)
-  const bulb = mesh(new THREE.SphereGeometry(h * 0.07, 12, 8), M.ledWhite, 'Reverse_Bulb')
-  bulb.position.set(-0.05, 0, w * 0.34)
-  g.add(bulb)
+
   return g
 }
 
-/** Side mirror: attaches at origin (door), housing extends to +z. facing -x for glass. */
-export function sideMirror(M: Mats, body: THREE.Material): THREE.Group {
+/** Organic WRC Rally1 swept almond / cat-eye tail lamp with 3D neon C-clamp light-pipe & smoked carbon housing.
+ *  IMPORTANT: extrudeX maps shape_X -> -local_Z! Using -zLocal in makeAlmond guarantees 100% alignment with cPts!
+ */
+export function taillight(w: number, h: number, depth: number, M: Mats, mirrored = false): THREE.Group {
   const g = new THREE.Group()
-  g.name = 'Mirror'
-  // base sail (triangular plastic)
-  const sail = new THREE.Shape()
-  sail.moveTo(-0.06, 0)
-  sail.lineTo(0.06, 0)
-  sail.lineTo(0.025, 0.07)
-  sail.lineTo(-0.02, 0.07)
-  sail.closePath()
-  const sg = extrudeShape(sail, 0.022, 0.003)
-  sg.rotateX(Math.PI / 2)
-  sg.translate(0, 0.0, 0)
-  const sailMesh = mesh(sg, M.plasticTrim, 'Mirror_Base')
-  sailMesh.rotation.set(0, 0, 0)
-  sailMesh.position.set(0, 0, 0.0)
-  g.add(sailMesh)
-  // stalk arm
-  g.add(cylBetween(new THREE.Vector3(0.01, 0.02, 0.01), new THREE.Vector3(0.0, 0.06, 0.12), 0.011, M.plasticTrim))
-  g.add(cylBetween(new THREE.Vector3(0.03, 0.015, 0.012), new THREE.Vector3(0.02, 0.055, 0.12), 0.007, M.aluminiumDark))
-  // housing shell (painted upper, carbon lower)
-  const shell = extrudeShape(roundedRect(0.19, 0.115, 0.05), 0.07, 0.022)
-  shell.rotateY(Math.PI / 2)
-  const sh = mesh(shell, M.carbonGloss, 'Mirror_Housing')
-  sh.position.set(0.0, 0.085, 0.2)
-  g.add(sh)
-  const cap = extrudeShape(roundedRect(0.18, 0.045, 0.02), 0.064, 0.012)
-  cap.rotateY(Math.PI / 2)
-  const capM = mesh(cap, body, 'Mirror_Cap')
-  capM.position.set(0.004, 0.118, 0.2)
-  g.add(capM)
-  // frame
-  const fr = mesh(extrudeX(frameShape(0.168, 0.098, 0.034, 0.008), 0.01, 0.0015), M.plasticTrim, 'Mirror_Frame')
-  fr.position.set(-0.034, 0.085, 0.2)
-  g.add(fr)
-  // convex smoked reflective glass
-  const gl = new THREE.CircleGeometry(0.5, 40)
+  g.name = 'Taillight'
+  // After caller rotates Y by ~PI: local +z maps to world -z.
+  // Right lamp (mirrored=true, sd=+1): outboard corner is world +z -> local -z -> outSgn = -1.
+  // Left lamp  (mirrored=false, sd=-1): outboard corner is world -z -> local +z -> outSgn = +1.
+  const outSgn = mirrored ? -1 : 1
+  const hw = w * 0.52
+  const hh = h * 0.54
+
+  const makeAlmond = (scaleW: number, scaleH: number) => {
+    const s = new THREE.Shape()
+    // Negate local Z for shape X because extrudeX rotates Y by +PI/2 (Z_local = -X_shape)!
+    const xOut = -(outSgn * hw * scaleW)
+    const xIn = -(-outSgn * hw * scaleW)
+    const yTop = hh * scaleH
+    const yBot = -hh * scaleH
+    s.moveTo(xIn, yTop * 0.14)
+    s.quadraticCurveTo(xIn * 0.35, yTop * 1.02, xOut * 0.45, yTop * 0.98)
+    s.quadraticCurveTo(xOut * 1.06, yTop * 0.92, xOut * 1.04, yTop * 0.08)
+    s.quadraticCurveTo(xOut * 1.02, yBot * 0.96, xOut * 0.35, yBot * 0.96)
+    s.quadraticCurveTo(xIn * 0.3, yBot * 0.78, xIn, yTop * 0.14)
+    return s
+  }
+
+  // Deep sculpted gloss-carbon aerodynamic housing shell
+  const housingGeo = extrudeX(makeAlmond(1.07, 1.1), depth + 0.024, 0.007)
+  housingGeo.translate(-depth * 0.5 - 0.006, 0, 0)
+  g.add(mesh(housingGeo, M.carbonGloss, 'Taillight_Housing'))
+
+  // Dark inner cavity pocket (prevents any light leak from behind)
+  const cavGeo = extrudeX(makeAlmond(0.96, 0.96), 0.016, 0.003)
+  cavGeo.translate(0.004, 0, 0)
+  g.add(mesh(cavGeo, M.hole, 'Taillight_Cavity'))
+
+  const reflGeo = extrudeX(makeAlmond(0.86, 0.84), 0.006, 0.002)
+  reflGeo.translate(0.008, 0, 0)
+  g.add(mesh(reflGeo, M.reflector, 'Reflector'))
+
+  // Iconic 3D Glowing Neon C-Clamp Light-Pipe (100% aligned inside makeAlmond!)
+  const zOut = outSgn * hw * 0.8
+  const zIn = -outSgn * hw * 0.7
+  const cPts: V3[] = [
+    [0.015, hh * 0.4, zIn * 0.62],
+    [0.016, hh * 0.64, 0],
+    [0.016, hh * 0.6, zOut * 0.8],
+    [0.017, hh * 0.06, zOut * 0.94],
+    [0.016, -hh * 0.56, zOut * 0.7],
+    [0.016, -hh * 0.52, 0],
+    [0.015, -hh * 0.14, zIn * 0.65],
+  ]
+  g.add(mesh(bentTube(cPts, 0.0095, 0.035, 12, 48), M.ledRed, 'LED_Brake'))
+  g.add(mesh(bentTube(cPts.map(([x, y, z]) => [x + 0.003, y, z] as V3), 0.0042, 0.035, 8, 48), M.ledWhite, 'LED_SignatureCore'))
+
+  // Central horizontal brake blade + inboard reverse & sequential amber turn indicator
+  g.add(
+    mesh(
+      bentTube(
+        [
+          [0.014, hh * 0.06, zIn * 0.76],
+          [0.015, hh * 0.04, zOut * 0.42],
+        ],
+        0.006,
+        0.02,
+        10,
+        20,
+      ),
+      M.ledRed,
+      'LED_Brake',
+    ),
+  )
+
+  const revBulb = mesh(new THREE.BoxGeometry(0.008, hh * 0.2, hw * 0.36), M.ledWhite, 'LED_Reverse')
+  revBulb.position.set(0.013, -hh * 0.16, zIn * 0.32)
+  const turnStrip = mesh(new THREE.BoxGeometry(0.008, 0.009, hw * 0.48), M.ledAmber, 'LED_Turn')
+  turnStrip.position.set(0.014, hh * 0.24, zIn * 0.22)
+  g.add(revBulb, turnStrip)
+
+  // Smoked clearcoat polycarbonate outer aerodynamic lens dome
+  const lensGeo = extrudeX(makeAlmond(0.99, 0.99), 0.008, 0.004)
+  lensGeo.translate(0.02, 0, 0)
+  const lens = mesh(lensGeo, M.lensRed, 'Lens_Red')
+  lens.castShadow = false
+  lens.renderOrder = 4
+  g.add(lens)
+
+  return g
+}
+
+/** Side mirror: built natively for side (1 = right +z, -1 = left -z) with ZERO negative scaling and real silvered mirror glass! */
+export function sideMirror(M: Mats, body: THREE.Material, side: 1 | -1 = 1): THREE.Group {
+  const g = new THREE.Group()
+  g.name = side > 0 ? 'Mirror_R' : 'Mirror_L'
+
+  // Base mounting plate flush on door / A-pillar corner
+  const basePlate = mesh(new THREE.BoxGeometry(0.11, 0.065, 0.018), M.plasticTrim, 'Mirror_Base')
+  basePlate.position.set(0, 0.02, side * 0.006)
+  basePlate.rotation.x = -side * 0.12
+  g.add(basePlate)
+
+  // Aerodynamic WRC twin-strut carbon/aluminium stalks
+  g.add(cylBetween(new THREE.Vector3(0.02, 0.03, side * 0.01), new THREE.Vector3(0.005, 0.072, side * 0.125), 0.0105, M.carbonGloss))
+  g.add(cylBetween(new THREE.Vector3(-0.02, 0.015, side * 0.01), new THREE.Vector3(-0.005, 0.062, side * 0.125), 0.0075, M.aluminiumDark))
+
+  // Pivot group angled slightly inward toward rear so driver sees rear flank & environment reflections clearly
+  const head = new THREE.Group()
+  head.name = 'Mirror_Head'
+  head.position.set(0.005, 0.082, side * 0.185)
+  head.rotation.y = side * 0.14
+  g.add(head)
+
+  // Sculpted aerodynamic housing (nose towards +x, open rear face at x = -0.024)
+  const shellGeo = extrudeShape(roundedRect(0.176, 0.104, 0.036), 0.064, 0.016)
+  shellGeo.rotateY(Math.PI / 2)
+  // After rotateY(PI/2), extrusion spans x in [-0.016, +0.080]. Shift forward so rear face is cleanly at x = -0.022
+  shellGeo.translate(-0.006, 0, 0)
+  const sh = mesh(shellGeo, M.carbonGloss, 'Mirror_Housing')
+  head.add(sh)
+
+  // Body-colored upper aero cap
+  const capGeo = extrudeShape(roundedRect(0.172, 0.044, 0.02), 0.058, 0.012)
+  capGeo.rotateY(Math.PI / 2)
+  capGeo.translate(-0.002, 0.032, 0)
+  const capM = mesh(capGeo, body, 'Mirror_Cap')
+  head.add(capM)
+
+  // Perimeter bezel frame around the rear opening (clear hollow window!)
+  const fr = mesh(extrudeX(frameShape(0.172, 0.102, 0.032, 0.009), 0.01, 0.0015), M.plasticTrim, 'Mirror_Frame')
+  fr.position.set(-0.026, 0, 0)
+  head.add(fr)
+
+  // Dark inner backing behind glass
+  const backDisc = mesh(extrudeX(roundedRect(0.156, 0.086, 0.026), 0.004, 0.001), M.plasticTrim, 'Mirror_Backing')
+  backDisc.position.set(-0.021, 0, 0)
+  head.add(backDisc)
+
+  // Real silvered convex reflective mirror glass sitting UNOBSTRUCTED at the rear opening (-x facing)!
+  const gl = new THREE.CircleGeometry(0.5, 44)
   const p = gl.attributes.position
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i),
       y = p.getY(i)
-    p.setZ(i, -0.012 * (x * x + y * y) * 4)
+    p.setZ(i, 0.01 * (1 - (x * x + y * y) * 4))
   }
-  gl.computeVertexNormals()
-  gl.scale(0.156, 0.087, 1)
+  gl.scale(0.154, 0.086, 1)
   gl.rotateY(-Math.PI / 2)
+  gl.computeVertexNormals()
   const glass = mesh(gl, M.mirror, 'Mirror_Glass')
-  glass.position.set(-0.03, 0.085, 0.2)
-  g.add(glass)
-  // blinker repeater
-  const rep = mesh(new THREE.BoxGeometry(0.01, 0.014, 0.05), M.ledAmber, 'Mirror_Repeater')
-  rep.position.set(0.04, 0.085, 0.265)
-  g.add(rep)
+  glass.position.set(-0.0275, 0, 0)
+  head.add(glass)
+
+  // Outboard LED turn-signal repeater strip
+  const rep = mesh(new THREE.BoxGeometry(0.036, 0.009, 0.012), M.ledAmber, 'Mirror_Repeater')
+  rep.position.set(0.042, 0.006, side * 0.086)
+  head.add(rep)
+
   return g
 }
 
@@ -287,127 +325,287 @@ export function licensePlate(text: string, M: Mats, rearFacing: boolean): THREE.
   return g
 }
 
-/** Exhaust tip: hollow, rolled lip, dark inner, heat-tinted. axis +x */
-export function exhaustTip(radius: number, length: number, M: Mats): THREE.Group {
+/** Exhaust tip: hollow, rolled lip, carbon-sleeve or slash-cut, heat-tinted. axis +x (pointing outward when rotated to -x) */
+export function exhaustTip(radius: number, length: number, M: Mats, style: 'ti' | 'carbon' | 'slash' = 'ti'): THREE.Group {
   const g = new THREE.Group()
   g.name = 'Exhaust_Tip'
-  const wall = 0.0035
+  const wall = 0.004
   const pts = [
     [radius + wall, 0],
-    [radius + wall, length - 0.008],
-    [radius + wall * 0.6, length],
-    [radius - wall * 0.2, length - 0.002],
-    [radius - wall, length - 0.006],
+    [radius + wall, length - (style === 'slash' ? 0.003 : 0.009)],
+    [radius + wall * 0.55, length],
+    [radius - wall * 0.25, length - 0.002],
+    [radius - wall, length - 0.007],
     [radius - wall, 0],
   ].map(([r, x]) => new THREE.Vector2(r, x))
-  const lg = new THREE.LatheGeometry(pts, 40)
+  const lg = new THREE.LatheGeometry(pts, 44)
   lg.rotateZ(-Math.PI / 2)
+  if (style === 'slash') {
+    // Motorsport 18° slash-cut mouth
+    const p = lg.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const px = p.getX(i),
+        py = p.getY(i)
+      if (px > length * 0.5) p.setX(i, px - py * 0.28)
+    }
+    lg.computeVertexNormals()
+  }
   const cols: number[] = []
   const pos = lg.attributes.position
   const c = new THREE.Color()
   for (let i = 0; i < pos.count; i++) {
     const t = Math.min(1, Math.max(0, pos.getX(i) / length))
-    // titanium heat tint: blue near mouth -> gold -> steel
-    if (t > 0.55) c.setHSL(0.6 - (1 - t) * 0.1, 0.55, 0.38 + (1 - t) * 0.1)
-    else c.setHSL(0.11 + t * 0.1, 0.45, 0.42)
+    if (style === 'slash') {
+      c.setHSL(0.09, 0.18, 0.62 - t * 0.08)
+    } else if (t > 0.52) {
+      // Vivid burnt-titanium violet/cobalt near mouth -> gold -> brushed steel
+      c.setHSL(0.62 - (1 - t) * 0.22, 0.72, 0.42 + (1 - t) * 0.08)
+    } else {
+      c.setHSL(0.11 + t * 0.08, 0.55, 0.46)
+    }
     cols.push(c.r, c.g, c.b)
   }
   lg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3))
   g.add(mesh(lg, M.exhaust, 'Tip_Shell'))
-  const inner = mesh(new THREE.CylinderGeometry(radius - wall * 1.2, radius - wall * 1.2, length * 0.6, 32), M.hole, 'Tip_Interior_Soot')
+
+  if (style === 'carbon') {
+    // Gloss woven carbon outer aero shroud around the titanium core
+    const sh = mesh(new THREE.CylinderGeometry(radius + wall + 0.006, radius + wall + 0.006, length * 0.76, 40, 1, true), M.carbonGloss, 'Tip_CarbonShroud')
+    sh.rotation.z = Math.PI / 2
+    sh.position.x = length * 0.42
+    g.add(sh)
+    const clamp = mesh(new THREE.TorusGeometry(radius + wall + 0.0065, 0.0025, 8, 36), M.stainless, 'Tip_Clamp')
+    clamp.rotation.y = Math.PI / 2
+    clamp.position.x = length * 0.08
+    g.add(clamp)
+  }
+
+  const inner = mesh(new THREE.CylinderGeometry(radius - wall * 1.15, radius - wall * 1.15, length * 0.75, 32), M.hole, 'Tip_Interior_Soot')
   inner.rotation.z = Math.PI / 2
-  inner.position.x = length * 0.55
+  inner.position.x = length * 0.5
   g.add(inner)
   const plug = mesh(new THREE.CircleGeometry(radius - wall, 32), M.hole, 'Tip_Bore_Dark')
   plug.rotation.y = -Math.PI / 2
-  plug.position.x = length * 0.62
+  plug.position.x = length * 0.45
   g.add(plug)
   return g
 }
 
-/** Complete exhaust line from header to tip with joints, muffler, hangers and heat shield. */
-export function exhaustSystem(path: V3[], tipRadius: number, M: Mats, opts: { muffler: number; mufflerLen: number; shield?: boolean }): THREE.Group {
+/** Complete centered & symmetrical exhaust system tucked inside the floor tunnel with 5 distinct pro rear tip styles */
+export function exhaustSystem(
+  opts: {
+    kind: 'centerDual' | 'wideDual' | 'quad' | 'centerOval' | 'classicTwin'
+    engX: number
+    engY: number
+    xR: number
+    yTunnel: number
+    tipY: number
+    tipZ: number
+    engineMid: boolean
+  },
+  M: Mats,
+): THREE.Group {
   const g = new THREE.Group()
   g.name = 'Exhaust_System'
-  const geo = bentTube(path, 0.03, 0.12, 14, 36)
-  // heat tint along tube
-  const pos = geo.attributes.position
-  const cols: number[] = []
-  const c = new THREE.Color()
-  const rings = pos.count / 15
-  for (let i = 0; i < pos.count; i++) {
-    const t = Math.floor(i / 15) / rings
-    if (t < 0.2) c.setHSL(0.09 + t * 0.4, 0.5, 0.38)
-    else c.setHSL(0.6, 0.04, 0.5 - t * 0.08)
-    cols.push(c.r, c.g, c.b)
+  const { kind, engX, engY, xR, yTunnel, tipY, tipZ, engineMid } = opts
+
+  // Transverse rear silencer box dead-center at z = 0 behind rear axle
+  const muffX = xR + 0.36
+  const muffY = tipY + 0.025
+  const muffLen = 0.52
+  const muffR = 0.078
+
+  // 1) Central mid-pipe routed strictly down centerline z = 0 above floor pan (never hanging in mid-air!)
+  const midPath: V3[] = engineMid
+    ? [
+        [engX - 0.08, engY + 0.04, 0],
+        [engX - 0.38, Math.max(yTunnel, muffY + 0.04), 0],
+        [muffX + 0.12, muffY, 0],
+      ]
+    : [
+        [engX + 0.18, engY + 0.02, 0],
+        [engX - 0.25, yTunnel, 0],
+        [muffX + 0.55, yTunnel, 0],
+        [muffX + 0.12, muffY, 0],
+      ]
+  const midGeo = bentTube(midPath, 0.028, 0.12, 14, 32)
+  const mPos = midGeo.attributes.position
+  const mCols: number[] = []
+  const cc = new THREE.Color()
+  for (let i = 0; i < mPos.count; i++) {
+    const t = i / mPos.count
+    cc.setHSL(t < 0.25 ? 0.09 + t * 0.3 : 0.58, t < 0.25 ? 0.45 : 0.06, 0.46 - t * 0.06)
+    mCols.push(cc.r, cc.g, cc.b)
   }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3))
-  g.add(mesh(geo, M.exhaust, 'Exhaust_Pipe'))
-  // flex joint (bellows) near start
-  const p1 = v3(path[1])
-  const p2 = v3(path[2])
-  const dir = p2.clone().sub(p1).normalize()
-  const flexC = p1.clone().addScaledVector(dir, 0.15)
-  for (let i = 0; i < 6; i++) {
-    const t = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.006, 8, 20), M.stainless)
-    t.position.copy(flexC).addScaledVector(dir, i * 0.012)
-    t.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir)
-    g.add(t)
+  midGeo.setAttribute('color', new THREE.Float32BufferAttribute(mCols, 3))
+  g.add(mesh(midGeo, M.exhaust, 'Exhaust_MidPipe'))
+
+  // Center resonator + flex bellows along tunnel
+  if (!engineMid) {
+    const resX = (engX + muffX) * 0.5
+    const res = mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.36, 24), M.stainless, 'Center_Resonator')
+    res.rotation.z = Math.PI / 2
+    res.position.set(resX, yTunnel, 0)
+    g.add(res)
   }
-  // muffler canister
-  const last = path.length - 1
-  const a = v3(path[last - 1])
-  const b = v3(path[last])
-  const md = b.clone().sub(a)
-  const mdir = md.clone().normalize()
-  const mc = b.clone().addScaledVector(mdir, -0.2 - opts.mufflerLen / 2)
-  const muff = new THREE.Mesh(new THREE.CylinderGeometry(opts.muffler, opts.muffler, opts.mufflerLen, 36), M.stainless)
-  muff.position.copy(mc)
-  muff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), mdir)
-  muff.name = 'Muffler'
-  muff.castShadow = true
+
+  // 2) Transverse centered rear muffler canister (axis along Z, 100% symmetric!)
+  const muff = mesh(new THREE.CylinderGeometry(muffR, muffR, muffLen, 36), M.stainless, 'Muffler')
+  muff.rotation.x = Math.PI / 2
+  muff.position.set(muffX, muffY, 0)
   g.add(muff)
-  for (const e of [-1, 1]) {
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(opts.muffler, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.stainless)
-    cap.scale.set(1, 0.35, 1)
-    cap.position.copy(mc).addScaledVector(mdir, (e * opts.mufflerLen) / 2)
-    cap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), mdir.clone().multiplyScalar(e))
+  for (const sgn of [-1, 1]) {
+    const cap = mesh(new THREE.SphereGeometry(muffR, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2), M.stainless, 'Muffler_EndCap')
+    cap.scale.set(1, 0.32, 1)
+    cap.rotation.x = sgn > 0 ? Math.PI / 2 : -Math.PI / 2
+    cap.position.set(muffX, muffY, (sgn * muffLen) / 2)
     g.add(cap)
+    // Stainless band strap + rubber hanger
+    const strap = mesh(new THREE.TorusGeometry(muffR + 0.003, 0.004, 8, 28), M.aluminiumDark, 'Muffler_Strap')
+    strap.position.set(muffX, muffY, sgn * muffLen * 0.34)
+    g.add(strap)
+    g.add(cylBetween(new THREE.Vector3(muffX, muffY + muffR, sgn * muffLen * 0.34), new THREE.Vector3(muffX, muffY + muffR + 0.055, sgn * muffLen * 0.34), 0.008, M.rubberBlack))
   }
-  // band clamps + hangers
-  for (const t of [-0.35, 0.35]) {
-    const band = new THREE.Mesh(new THREE.TorusGeometry(opts.muffler + 0.003, 0.004, 8, 28), M.aluminiumDark)
-    band.position.copy(mc).addScaledVector(mdir, t * opts.mufflerLen)
-    band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), mdir)
-    g.add(band)
-    const hang = cylBetween(band.position.clone().add(new THREE.Vector3(0, opts.muffler, 0)), band.position.clone().add(new THREE.Vector3(0, opts.muffler + 0.06, 0)), 0.008, M.rubberBlack)
-    g.add(hang)
-    const br = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.006, 0.03), M.steelPainted)
-    br.position.copy(band.position).add(new THREE.Vector3(0, opts.muffler + 0.062, 0))
-    g.add(br)
+  const shield = mesh(new THREE.BoxGeometry(muffR * 2.4, 0.005, muffLen * 1.08), M.heatShield, 'HeatShield')
+  shield.position.set(muffX, muffY + muffR + 0.022, 0)
+  g.add(shield)
+
+  // 3) Symmetrical horizontal tailpipes & pro tips exiting cleanly along -X with ZERO clipping!
+  const addTailPipeAndTip = (zExit: number, rTip: number, tipStyle: 'ti' | 'carbon' | 'slash', xOut = 0.032) => {
+    const zStart = Math.max(-muffLen * 0.44, Math.min(muffLen * 0.44, zExit * 0.75))
+    // Keep tailpipe strictly horizontal at tipY for the final 22cm so it exits straight through the open bumper pocket!
+    const tailPts: V3[] = [
+      [muffX - 0.02, muffY, zStart],
+      [xR + 0.18, tipY, zExit],
+      [xR + 0.04, tipY, zExit],
+    ]
+    g.add(mesh(bentTube(tailPts, 0.024, 0.06, 12, 28), M.stainless, 'Exhaust_TailPipe'))
+    const tip = exhaustTip(rTip, 0.135, M, tipStyle)
+    tip.rotation.y = Math.PI
+    // tip origin is back of tip; mouth is at tip.position.x - 0.135 = xR - xOut (cleanly 3.2cm past rear bumper!)
+    tip.position.set(xR + 0.135 - xOut, tipY, zExit)
+    g.add(tip)
   }
-  if (opts.shield) {
-    const sh = new THREE.Mesh(new THREE.BoxGeometry(opts.mufflerLen * 0.95, 0.004, opts.muffler * 2.5), M.heatShield)
-    sh.position.copy(mc).add(new THREE.Vector3(0, opts.muffler + 0.02, 0))
-    sh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(mdir.x, 0, mdir.z).normalize())
-    sh.name = 'HeatShield'
-    g.add(sh)
-    for (const t of [-0.4, 0.4]) {
-      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.01, 6), M.bolt)
-      bolt.position.copy(sh.position).add(new THREE.Vector3(mdir.x * t * opts.mufflerLen, 0.006, 0))
-      g.add(bolt)
+
+  if (kind === 'centerDual') {
+    for (const sz of [-0.072, 0.072]) addTailPipeAndTip(sz, 0.046, 'ti', 0.032)
+  } else if (kind === 'wideDual') {
+    for (const sz of [-tipZ, tipZ]) addTailPipeAndTip(sz, 0.05, 'carbon', 0.032)
+  } else if (kind === 'quad') {
+    for (const sgn of [-1, 1]) {
+      addTailPipeAndTip(sgn * (tipZ - 0.052), 0.039, 'ti', 0.036)
+      addTailPipeAndTip(sgn * (tipZ + 0.052), 0.039, 'carbon', 0.022)
     }
+  } else if (kind === 'classicTwin') {
+    for (const sz of [-tipZ, tipZ]) addTailPipeAndTip(sz, 0.045, 'slash', 0.036)
+  } else {
+    for (const sz of [-0.056, 0.056]) addTailPipeAndTip(sz, 0.039, 'ti', 0.022)
+    const ovOuter = roundedRect(0.26, 0.094, 0.034)
+    const ovHole = roundedRect(0.232, 0.068, 0.024)
+    ovOuter.holes.push(new THREE.Path(ovHole.getPoints(12).reverse()))
+    const ovGeo = extrudeX(ovOuter, 0.06, 0.004)
+    const ovRing = mesh(ovGeo, M.chrome, 'Exhaust_CenterOval_Housing')
+    ovRing.rotation.y = Math.PI
+    ovRing.position.set(xR + 0.022, tipY, 0)
+    g.add(ovRing)
+    const div = mesh(new THREE.BoxGeometry(0.045, 0.065, 0.005), M.aluminiumDark, 'Exhaust_CenterSplitter')
+    div.position.set(xR - 0.006, tipY, 0)
+    g.add(div)
   }
-  // tip
-  const tip = exhaustTip(tipRadius, 0.14, M)
-  tip.position.copy(b).addScaledVector(mdir, -0.04)
-  tip.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), mdir)
-  g.add(tip)
-  // pipe-to-tip step-down collar
-  const col = mesh(new THREE.CylinderGeometry(tipRadius * 0.8, 0.034, 0.05, 24), M.stainless, 'Collar')
-  col.position.copy(b).addScaledVector(mdir, -0.065)
-  col.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), mdir)
-  g.add(col)
+
+  return g
+}
+
+/** Contoured WRC flexible polyurethane rally mudflap with brushed aluminium arch bracket, hex bolts & livery stripe */
+export function buildMudFlap(width: number, height: number, side: 1 | -1, accentHex: string, M: Mats): THREE.Group {
+  const g = new THREE.Group()
+  g.name = side > 0 ? 'MudFlap_R' : 'MudFlap_L'
+  const w = width
+  const h = height
+  const r = 0.022
+
+  // Sculpted asymmetric rally apron shape in XY, then rotated to YZ plane (z = side * outboard)
+  const sh = new THREE.Shape()
+  sh.moveTo(-w * 0.42, 0) // inboard top (tucked inside arch)
+  sh.lineTo(w * 0.48, 0) // outboard top (flush with fender arch lip)
+  sh.lineTo(w * 0.52, -h * 0.68) // slight rally flare outward
+  sh.lineTo(w * 0.44, -h + r) // angled race stone-cut corner
+  sh.quadraticCurveTo(w * 0.42, -h, w * 0.34, -h)
+  sh.lineTo(-w * 0.36 + r, -h)
+  sh.quadraticCurveTo(-w * 0.44, -h, -w * 0.44, -h + r)
+  sh.closePath()
+
+  const flapGeo = new THREE.ExtrudeGeometry(sh, {
+    depth: 0.006,
+    bevelEnabled: true,
+    bevelThickness: 0.0015,
+    bevelSize: 0.0015,
+    bevelSegments: 2,
+  })
+  // Rotate so shape X -> world Z * side, extrusion depth -> world X
+  flapGeo.rotateY(side > 0 ? -Math.PI / 2 : Math.PI / 2)
+  if (side < 0) {
+    // Preserve exact inboard/outboard profile on left side without negative scale!
+    const shL = new THREE.Shape()
+    shL.moveTo(w * 0.42, 0)
+    shL.lineTo(-w * 0.48, 0)
+    shL.lineTo(-w * 0.52, -h * 0.68)
+    shL.lineTo(-w * 0.44, -h + r)
+    shL.quadraticCurveTo(-w * 0.42, -h, -w * 0.34, -h)
+    shL.lineTo(w * 0.36 - r, -h)
+    shL.quadraticCurveTo(w * 0.44, -h, w * 0.44, -h + r)
+    shL.closePath()
+    const gL = new THREE.ExtrudeGeometry(shL, {
+      depth: 0.006,
+      bevelEnabled: true,
+      bevelThickness: 0.0015,
+      bevelSize: 0.0015,
+      bevelSegments: 2,
+    })
+    gL.rotateY(Math.PI / 2)
+    flapGeo.dispose()
+    const flap = mesh(gL, M.rubberBlack, 'MudFlap_Apron')
+    // Subtle rearward airflow flex
+    const p = gL.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const py = p.getY(i)
+      const t = Math.max(0, -py / h)
+      p.setX(i, p.getX(i) - 0.022 * t * t)
+    }
+    gL.computeVertexNormals()
+    g.add(flap)
+  } else {
+    const p = flapGeo.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const py = p.getY(i)
+      const t = Math.max(0, -py / h)
+      p.setX(i, p.getX(i) - 0.022 * t * t)
+    }
+    flapGeo.computeVertexNormals()
+    const flap = mesh(flapGeo, M.rubberBlack, 'MudFlap_Apron')
+    g.add(flap)
+  }
+
+  // Brushed aluminium fender-arch mounting bracket + 4 stainless hex bolts
+  const brk = mesh(new THREE.BoxGeometry(0.014, 0.042, w * 0.86), M.aluminium, 'MudFlap_Bracket')
+  brk.position.set(0.002, -0.022, side * w * 0.02)
+  g.add(brk)
+
+  for (let i = 0; i < 4; i++) {
+    const bz = side * (-w * 0.3 + (i / 3) * w * 0.64)
+    const bolt = mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.018, 6), M.stainless, 'MudFlap_Bolt')
+    bolt.rotation.z = Math.PI / 2
+    bolt.position.set(-0.002, -0.024, bz)
+    g.add(bolt)
+  }
+
+  // Colored motorsport lower corner accent stripe
+  const stripeMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.45, metalness: 0.1 })
+  stripeMat.name = 'MI_MudFlap_Accent'
+  const stripe = mesh(new THREE.BoxGeometry(0.0085, 0.018, w * 0.62), stripeMat, 'MudFlap_Stripe')
+  stripe.position.set(-0.021, -h + 0.032, side * w * 0.04)
+  g.add(stripe)
+
   return g
 }
 
@@ -447,27 +645,85 @@ export function wingElement(span: number, chord: number, aoa: number, M: Mats, g
   return g
 }
 
+/** Motorsport decal banner plane (for WRC rear wing underside, bumper HYBRID strip, tyre corner stickers) */
+export function decalBanner(w: number, h: number, mainText: string, subText: string, bg: string, fg: string, accent: string): THREE.Mesh {
+  const cw = 512,
+    ch = Math.max(96, Math.round((512 * h) / Math.max(w, 0.05)))
+  const cv = document.createElement('canvas')
+  cv.width = cw
+  cv.height = ch
+  const ctx = cv.getContext('2d')!
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, cw, ch)
+  // Diagonal accent bar on left & right edges
+  ctx.fillStyle = accent
+  ctx.beginPath()
+  ctx.moveTo(0, 0)
+  ctx.lineTo(cw * 0.11, 0)
+  ctx.lineTo(cw * 0.06, ch)
+  ctx.lineTo(0, ch)
+  ctx.closePath()
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(cw, 0)
+  ctx.lineTo(cw * 0.89, 0)
+  ctx.lineTo(cw * 0.94, ch)
+  ctx.lineTo(cw, ch)
+  ctx.closePath()
+  ctx.fill()
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = fg
+  if (subText) {
+    ctx.font = `italic 900 ${Math.round(ch * 0.5)}px "Arial Black", Impact, Arial, sans-serif`
+    ctx.fillText(mainText, cw * 0.5, ch * 0.42)
+    ctx.fillStyle = accent === bg ? fg : accent
+    ctx.font = `900 ${Math.round(ch * 0.24)}px Arial, sans-serif`
+    ctx.fillText(subText, cw * 0.5, ch * 0.8)
+  } else {
+    ctx.font = `italic 900 ${Math.round(ch * 0.62)}px "Arial Black", Impact, Arial, sans-serif`
+    ctx.fillText(mainText, cw * 0.5, ch * 0.54)
+  }
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 8
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.32, metalness: 0.1 })
+  mat.name = 'MI_Motorsport_DecalBanner'
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat)
+  m.name = 'Decal_Banner'
+  return m
+}
+
 /**
- * Wing endplate: slim rally-style plate. Lower edge rises toward the rear, upper edge is raked
- * (low at the leading edge, tallest at the trailing edge) with softened corners and a rolled edge.
- * Local +x forward, wing leading edge at x = 0; plate is centred on the blade tip (z = side).
+ * WRC Rally1 Aggressive Boxed Wing Endplate (M-Sport Puma / GR Yaris Rally1 style)
+ * Swept forward leading edge, stepped top profile, outer sponsor graphic plate.
  */
-export function wingEndplate(chordLen: number, h: number, M: Mats, side: 1 | -1 | number) {
+export function wingEndplate(chordLen: number, h: number, M: Mats, side: 1 | -1 | number, sponsorText = 'WRC', accentHex = '#e11d2e') {
   const L = chordLen
   const s = new THREE.Shape()
-  s.moveTo(0.028, -0.2 * h)
-  s.lineTo(-L * 0.55, -0.26 * h)
-  s.quadraticCurveTo(-L * 0.9, -0.3 * h, -L - 0.012, -0.12 * h)
-  s.quadraticCurveTo(-L - 0.026, 0.0, -L - 0.022, 0.5 * h)
-  s.quadraticCurveTo(-L - 0.02, 0.66 * h, -L * 0.93, 0.66 * h)
-  s.lineTo(-L * 0.45, 0.42 * h)
-  s.lineTo(0.0, 0.2 * h)
-  s.quadraticCurveTo(0.036, 0.14 * h, 0.028, -0.2 * h)
-  const g = extrudeShape(s, 0.006, 0.0016)
+  // Squared WRC Rally1 endplate silhouette (M-Sport Puma / GR Yaris style) so decal sits 100% inside carbon border!
+  s.moveTo(0.03, -0.28 * h)
+  s.lineTo(-L * 0.82, -0.32 * h)
+  s.quadraticCurveTo(-L - 0.03, -0.3 * h, -L - 0.035, -0.06 * h)
+  s.lineTo(-L - 0.035, 0.64 * h)
+  s.quadraticCurveTo(-L - 0.03, 0.74 * h, -L * 0.85, 0.74 * h)
+  s.lineTo(-0.04, 0.64 * h)
+  s.quadraticCurveTo(0.035, 0.6 * h, 0.035, 0.36 * h)
+  s.closePath()
+  const g = extrudeShape(s, 0.008, 0.002)
   const m = mesh(g, M.carbonGloss, 'Wing_Endplate')
   const holder = new THREE.Group()
+  holder.name = 'Wing_Endplate_Assembly'
   holder.add(m)
-  holder.position.z = typeof side === 'number' ? side + Math.sign(side) * 0.0 : side
+
+  const sgn = Math.sign(typeof side === 'number' ? side : 1) || 1
+  const dec = decalBanner(L * 0.72, h * 0.36, sponsorText, 'RALLY1 WRC', '#0c0f16', '#ffffff', accentHex)
+  dec.rotation.y = sgn > 0 ? 0 : Math.PI
+  dec.position.set(-L * 0.48, h * 0.2, sgn * 0.0068)
+  holder.add(dec)
+
+  holder.position.z = side
   return holder
 }
 

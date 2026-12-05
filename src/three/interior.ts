@@ -349,14 +349,65 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
   const dz = c.driverZ
   const x0 = c.x0
 
-  // ------- floor tread plate, sill covers
-  const floor = mesh(new THREE.BoxGeometry(x0 - c.xBulk - 0.02, 0.006, c.hw * 2 - 0.04), M.checker, 'Floor_TreadPlate')
+  // ------- darkened floor pan + tailored BLACK FLOOR MATS (Tapetes Pretos) + heel pad
+  const floorLen = x0 - c.xBulk - 0.02
+  const floor = mesh(new THREE.BoxGeometry(floorLen, 0.006, c.hw * 2 - 0.04), M.interiorPlastic, 'Floor_AcousticLiner')
   floor.position.set((x0 + c.xBulk) / 2, flo + 0.004, 0)
   root.add(floor)
-  // transmission tunnel
-  const tun = mesh(new THREE.BoxGeometry(x0 - c.xBulk - 0.3, 0.1, 0.28), M.carbonDash, 'Tunnel')
-  tun.position.set((x0 + c.xBulk) / 2 - 0.1, flo + 0.055, 0)
+
+  // Tailored black motorsport ribbed rubber/velour floor mats on Driver & Co-Driver footwells!
+  const matLen = Math.min(0.76, floorLen * 0.54)
+  const matW = Math.max(0.36, c.hw - 0.22)
+  const matX = x0 - 0.16 - matLen / 2
+  const matBorderMat = opts.harnessRed ? M.harnessRed : M.thread
+  for (const [sgn, tag] of [
+    [-1, 'Driver'],
+    [1, 'CoDriver'],
+  ] as [number, string][]) {
+    const mz = sgn * (0.16 + matW / 2)
+    const matSh = roundedRect(matLen, matW, 0.035)
+    const matGeo = extrudeShape(matSh, 0.007, 0.002)
+    matGeo.rotateX(Math.PI / 2)
+    const fmat = mesh(matGeo, M.floorMat, `FloorMat_${tag}`)
+    fmat.position.set(matX, flo + 0.015, mz)
+    root.add(fmat)
+
+    // Stitched perimeter binding trim around each black mat
+    const trimPts: V3[] = [
+      [matX - matLen / 2 + 0.02, flo + 0.016, mz - matW / 2 + 0.02],
+      [matX + matLen / 2 - 0.02, flo + 0.016, mz - matW / 2 + 0.02],
+      [matX + matLen / 2 - 0.02, flo + 0.016, mz + matW / 2 - 0.02],
+      [matX - matLen / 2 + 0.02, flo + 0.016, mz + matW / 2 - 0.02],
+      [matX - matLen / 2 + 0.02, flo + 0.016, mz - matW / 2 + 0.02],
+    ]
+    root.add(mesh(bentTube(trimPts, 0.004, 0.02, 8, 24), matBorderMat, `FloorMat_Binding_${tag}`))
+
+    // Floor retention grommets
+    for (const gz of [-matW * 0.28, matW * 0.28]) {
+      const clip = mesh(new THREE.CylinderGeometry(0.011, 0.012, 0.005, 16), M.aluminiumDark, 'FloorMat_Clip')
+      clip.position.set(matX - matLen * 0.36, flo + 0.018, mz + gz)
+      root.add(clip)
+    }
+  }
+  // Driver reinforced black rubber + brushed metal heel pad right below pedals
+  const heelPad = mesh(new THREE.BoxGeometry(0.24, 0.005, 0.3), M.rubberBlack, 'Driver_HeelPad')
+  heelPad.position.set(x0 - 0.34, flo + 0.018, dz)
+  root.add(heelPad)
+  for (let i = -2; i <= 2; i++) {
+    const gripStrip = mesh(new THREE.BoxGeometry(0.19, 0.003, 0.012), M.aluminiumDark, 'HeelPad_Grip')
+    gripStrip.position.set(x0 - 0.34, flo + 0.021, dz + i * 0.052)
+    root.add(gripStrip)
+  }
+
+  // transmission tunnel + carbon side sill kick-plates
+  const tun = mesh(new THREE.BoxGeometry(floorLen - 0.2, 0.11, 0.28), M.carbonDash, 'Tunnel')
+  tun.position.set((x0 + c.xBulk) / 2 - 0.06, flo + 0.058, 0)
   root.add(tun)
+  for (const sgn of [-1, 1]) {
+    const sill = mesh(new THREE.BoxGeometry(floorLen * 0.85, 0.035, 0.045), M.carbonGloss, 'Sill_Cover')
+    sill.position.set((x0 + c.xBulk) / 2, flo + 0.02, sgn * (c.hw - 0.025))
+    root.add(sill)
+  }
   // floor bolts
   const bg = new THREE.CylinderGeometry(0.006, 0.006, 0.004, 6)
   for (let i = 0; i < 28; i++) {
@@ -494,9 +545,43 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
     root.add(stalk)
   }
   const wheel = steeringWheel(M)
+  wheel.name = 'Steering_Wheel'
   wheel.position.copy(swPos)
   wheel.rotation.z = -0.38
   root.add(wheel)
+
+  // ------- Interior Rearview Mirror with real silvered reflective glass!
+  {
+    const rvm = new THREE.Group()
+    rvm.name = 'Interior_RearviewMirror'
+    const stalk = cylBetween(new THREE.Vector3(c.xb + 0.02, c.roofY - 0.025, 0), new THREE.Vector3(c.xb + 0.04, c.roofY - 0.105, 0), 0.006, M.plasticTrim)
+    const bodyM = mesh(new THREE.BoxGeometry(0.026, 0.056, 0.215), M.plasticTrim, 'Rearview_Housing')
+    bodyM.position.set(c.xb + 0.04, c.roofY - 0.115, 0)
+    bodyM.rotation.y = 0.08 // angled slightly toward driver
+    const glassM = mesh(new THREE.PlaneGeometry(0.202, 0.046), M.mirror, 'Rearview_MirrorGlass')
+    glassM.rotation.y = -Math.PI / 2 + 0.08
+    glassM.position.set(c.xb + 0.026, c.roofY - 0.115, 0)
+    rvm.add(stalk, bodyM, glassM)
+    root.add(rvm)
+  }
+
+  // ------- Co-Driver Rally Computer (Terratrip GPS/Pace-Note Display)
+  {
+    const trip = new THREE.Group()
+    trip.name = 'CoDriver_RallyComputer'
+    const caseM = mesh(new THREE.BoxGeometry(0.035, 0.085, 0.16), M.interiorPlastic, 'Trip_Body')
+    const scrM = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.14, 0.066),
+      new THREE.MeshStandardMaterial({ map: screenTex('telemetry'), emissive: 0xffffff, emissiveMap: screenTex('telemetry'), emissiveIntensity: 0.95, roughness: 0.25 }),
+    )
+    scrM.name = 'Trip_Screen'
+    scrM.rotation.y = -Math.PI / 2
+    scrM.position.x = -0.0185
+    trip.add(caseM, scrM)
+    trip.position.set(x0 - 0.39, dh - 0.03, -dz * 0.92)
+    trip.rotation.z = -0.15
+    root.add(trip)
+  }
 
   // ------- pedals
   const pedals: [number, string][] = [
@@ -636,14 +721,36 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
     root.add(tubeMesh([[x0 - 0.12, flo + 0.43, zz], [x0 - 0.2, flo + 0.35 - i * 0.015, zz + 0.06], [x0 - 0.3, flo + 0.2, zz + 0.1], [x0 - 0.46, flo + 0.3 + i * 0.02, zz - 0.04]], 0.0038, wm, 0.05, 'Wire'))
   })
 
-  // ------- door straps and window switches
+  // ------- Sculpted Full Carbon Door Cards, Impact Foam Pads, Armrests & Pull Straps
   for (const s of [-1, 1]) {
-    const strap = tubeMesh([[x0 - 0.7, c.beltY - 0.12, s * (c.hw - 0.025)], [x0 - 0.75, c.beltY - 0.2, s * (c.hw - 0.03)], [x0 - 0.88, c.beltY - 0.2, s * (c.hw - 0.03)], [x0 - 0.93, c.beltY - 0.12, s * (c.hw - 0.025)]], 0.012, M.harness, 0.03, 'Door_Strap')
-    strap.scale.set(1, 1, 0.3)
-    root.add(strap)
-    const dc = mesh(new THREE.BoxGeometry(0.4, 0.2, 0.012), M.carbonDash, 'DoorCard_Insert')
-    dc.position.set(x0 - 0.82, c.beltY - 0.22, s * (c.hw - 0.012))
+    const zDoor = s * (c.hw - 0.012)
+    const dc = mesh(new THREE.BoxGeometry(0.92, c.beltY - flo - 0.1, 0.014), M.carbonDash, `DoorCard_${s > 0 ? 'R' : 'L'}`)
+    dc.position.set(x0 - 0.58, (c.beltY + flo) / 2 - 0.02, zDoor)
     root.add(dc)
+    // FIA Energy-absorbing door impact bolster + armrest
+    const bolster = mesh(new THREE.BoxGeometry(0.68, 0.075, 0.045), M.interiorPlastic, 'Door_ArmrestBolster')
+    bolster.position.set(x0 - 0.62, c.beltY - 0.24, zDoor - s * 0.022)
+    root.add(bolster)
+    // Door speaker mesh ring
+    const spk = mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.012, 24), M.meshGrille, 'Door_Speaker')
+    spk.rotation.x = Math.PI / 2
+    spk.position.set(x0 - 0.28, flo + 0.19, zDoor - s * 0.01)
+    root.add(spk)
+    // Red/Black motorsport nylon door pull strap
+    const strap = tubeMesh(
+      [
+        [x0 - 0.68, c.beltY - 0.12, s * (c.hw - 0.025)],
+        [x0 - 0.74, c.beltY - 0.21, s * (c.hw - 0.045)],
+        [x0 - 0.86, c.beltY - 0.21, s * (c.hw - 0.045)],
+        [x0 - 0.92, c.beltY - 0.12, s * (c.hw - 0.025)],
+      ],
+      0.011,
+      opts.harnessRed ? M.harnessRed : M.strapYellow,
+      0.03,
+      'Door_Strap',
+    )
+    strap.scale.set(1, 1, 0.4)
+    root.add(strap)
   }
   const ws = switchPanel(M, 2)
   ws.position.set(x0 - 0.56, c.beltY - 0.1, dz < 0 ? dz - 0.33 : dz + 0.33)

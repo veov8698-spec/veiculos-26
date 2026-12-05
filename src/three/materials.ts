@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { brushedTex, fabricTex, imgTex, meshTex, microTex, noiseTex, suedeTex, treadPlateTex } from './tex'
+import { brushedTex, fabricTex, floorMatTex, imgTex, meshTex, microTex, noiseTex, suedeTex, treadPlateTex } from './tex'
 import carbonC from './assets/carbon_c.jpg'
 import carbonN from './assets/carbon_n.jpg'
 import carbonR from './assets/carbon_r.jpg'
@@ -8,6 +8,7 @@ import rubberR from './assets/rubber_r.jpg'
 
 export interface LiveryTextures {
   side: THREE.Texture
+  sideL: THREE.Texture
   top: THREE.Texture
   front: THREE.Texture
   box: THREE.Vector4 // xmin, length, height, half-width range
@@ -45,6 +46,7 @@ export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, 
   const wh = po.wheels ?? { fx: 1.25, rx: -1.25, R: 0.33, Ra: 0.4 }
   const uniforms = {
     uSide: { value: l.side },
+    uSideL: { value: l.sideL },
     uTop: { value: l.top },
     uFront: { value: l.front },
     uBox: { value: l.box },
@@ -52,32 +54,33 @@ export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, 
     uWet: { value: 0 },
     uWh: { value: new THREE.Vector4(wh.fx, wh.rx, wh.R, wh.Ra) },
     uFlake: { value: flake },
+    uCarInv: { value: new THREE.Matrix4() },
   }
   // Solid-colour automotive paint: dielectric base (metalness driven only by sparse flake), low-gloss base layer
   // under a smooth clear coat. Orange-peel lives in the clear-coat normal, not in the base.
   const m = new THREE.MeshPhysicalMaterial({
     color: baseColor,
     metalness: 0.0,
-    roughness: 0.46,
+    roughness: 0.42,
     clearcoat: 1,
-    clearcoatRoughness: 0.05,
-    envMapIntensity: 1.0,
-    specularIntensity: 0.9,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.1,
+    specularIntensity: 0.95,
   })
   m.name = 'MI_AutomotivePaint_Clearcoat'
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms)
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
+      .replace('#include <common>', '#include <common>\nuniform mat4 uCarInv;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * objectNormal);',
+        '#include <begin_vertex>\nmat4 carMat = uCarInv * modelMatrix;\nvWPos = (carMat * vec4(transformed, 1.0)).xyz;\nvWNrm = normalize(mat3(carMat) * objectNormal);',
       )
     sh.fragmentShader = sh.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
-uniform sampler2D uSide; uniform sampler2D uTop; uniform sampler2D uFront;
+uniform sampler2D uSide; uniform sampler2D uSideL; uniform sampler2D uTop; uniform sampler2D uFront;
 uniform vec4 uBox; uniform float uDirt; uniform float uWet; uniform vec4 uWh; uniform float uFlake;
 varying vec3 vWPos; varying vec3 vWNrm;
 float gDirt; float gDrop; float gNz; float gFlake; float gScr; float gMark; float gDust;
@@ -94,8 +97,9 @@ float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a
   vec3 wn = normalize(vWNrm);
   vec3 an = pow(abs(wn), vec3(10.0)); an /= (an.x+an.y+an.z+1e-5);
   float u = (vWPos.x - uBox.x)/uBox.y;
-  float uS = vWPos.z >= 0.0 ? u : 1.0 - u;
-  vec3 cs = texture2D(uSide, vec2(uS, vWPos.y/uBox.z)).rgb;
+  vec3 cs = vWPos.z >= 0.0
+    ? texture2D(uSide, vec2(u, vWPos.y/uBox.z)).rgb
+    : texture2D(uSideL, vec2(u, vWPos.y/uBox.z)).rgb;
   vec3 ct = texture2D(uTop, vec2(u, 1.0 - (vWPos.z + uBox.w)/(2.0*uBox.w))).rgb;
   float uF = wn.x > 0.0 ? 0.5 - vWPos.z/(2.0*uBox.w) : 0.5 + vWPos.z/(2.0*uBox.w);
   vec3 cf = texture2D(uFront, vec2(uF, vWPos.y/uBox.z)).rgb;
@@ -189,7 +193,7 @@ material.clearcoat *= 1.0 - clamp(gDust*0.8 + gDirt, 0.0, 0.95);
       )
   }
   m.userData.uniforms = uniforms
-  m.customProgramCacheKey = () => 'paint-livery-v4'
+  m.customProgramCacheKey = () => 'paint-livery-v5'
   return m
 }
 
@@ -234,7 +238,7 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     rubberSeal: std({ ...polymerSet(8), color: 0x0c0c0c, roughness: 1.0, normalScale: new THREE.Vector2(0.7, 0.7) }, 'MI_Rubber_Seal'),
     glass: glassFresnel(phys({ color: 0x0f171b, metalness: 0, roughness: 0.015, transparent: true, opacity: 0.27, envMapIntensity: 1.5, clearcoat: 1, clearcoatRoughness: 0, depthWrite: false, ior: 1.52, specularIntensity: 1 }, 'MI_Glass_Tinted'), 'glass-fr-v1', 0.55),
     glassRear: glassFresnel(phys({ color: 0x06090b, metalness: 0, roughness: 0.015, transparent: true, opacity: 0.5, envMapIntensity: 1.5, clearcoat: 1, clearcoatRoughness: 0, depthWrite: false, ior: 1.52 }, 'MI_Glass_RearPrivacy'), 'glass-fr-v1b', 0.4),
-    mirror: phys({ color: 0x59656b, metalness: 1, roughness: 0.05, envMapIntensity: 1.2, clearcoat: 0.3 }, 'MI_Mirror_SmokedReflective'),
+    mirror: phys({ color: 0xf4f8ff, metalness: 1, roughness: 0.008, envMapIntensity: 2.2, clearcoat: 1, clearcoatRoughness: 0, side: THREE.DoubleSide }, 'MI_Mirror_SilveredGlass'),
     lensClear: phys({ color: 0xf2f6ff, metalness: 0, roughness: 0.005, transparent: true, opacity: 0.18, envMapIntensity: 2.0, clearcoat: 1, clearcoatRoughness: 0, depthWrite: false, ior: 1.49 }, 'MI_Lens_Headlight_Polycarbonate'),
     lensRed: phys({ color: 0x8a0509, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.62, envMapIntensity: 1.6, clearcoat: 1, depthWrite: false }, 'MI_Lens_Tail_Red'),
     lensAmber: phys({ color: 0xd98a10, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.55, envMapIntensity: 1.4, clearcoat: 1, depthWrite: false }, 'MI_Lens_Amber'),
@@ -253,10 +257,10 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     caliper: phys({ color: opts.caliper, metalness: 0.15, roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.12 }, 'MI_Caliper_Painted'),
     rim:
       finish === 'machined'
-        ? phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.95, roughness: 0.3, clearcoat: 0.5, clearcoatRoughness: 0.08, envMapIntensity: 1.1 }, 'MI_Rim_Alloy_Anodised')
-        : phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.25, roughness: 0.42, clearcoat: 0.6, clearcoatRoughness: 0.14, envMapIntensity: 0.9, bumpMap: micro, bumpScale: 0.25 }, 'MI_Rim_Alloy_Painted'),
-    // raw inner barrel: darker, dusted with brake residue
-    rimBarrel: std({ color: 0x6d7076, metalness: 0.95, roughness: 0.5, map: brush, envMapIntensity: 0.9 }, 'MI_Rim_Barrel_Raw'),
+        ? phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.92, roughness: 0.2, clearcoat: 1.0, clearcoatRoughness: 0.05, envMapIntensity: 1.45 }, 'MI_Rim_Alloy_Anodised')
+        : phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.48, roughness: 0.28, clearcoat: 0.95, clearcoatRoughness: 0.08, envMapIntensity: 1.2, bumpMap: micro, bumpScale: 0.18 }, 'MI_Rim_Alloy_Painted'),
+    // dark satin inner barrel so wheel cavity looks solid and finished
+    rimBarrel: std({ color: 0x26292e, metalness: 0.88, roughness: 0.42, map: brush, envMapIntensity: 0.85 }, 'MI_Rim_Barrel_Anodised'),
     lug: std({ color: 0xb9bcc2, metalness: 1, roughness: 0.24, envMapIntensity: 1.2 }, 'MI_Lug_Nut_Steel'),
     spring: phys({ color: opts.spring, metalness: 0.2, roughness: 0.42, clearcoat: 0.6, clearcoatRoughness: 0.15 }, 'MI_CoilSpring_Painted'),
     damper: std({ color: 0x1b1c1e, metalness: 0.9, roughness: 0.38 }, 'MI_Damper_Body'),
@@ -276,7 +280,8 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     thread: std({ color: 0xf2c200, roughness: 0.7, emissive: 0x241c00 }, 'MI_Stitch_Thread'),
     harness: std({ color: 0x1a1c20, roughness: 0.82, bumpMap: fabricTex('#15171a', '#25282d', [20, 3]), bumpScale: 1.2, envMapIntensity: 0.4 }, 'MI_Harness_Webbing'),
     harnessRed: std({ color: 0xb01018, roughness: 0.8, envMapIntensity: 0.4 }, 'MI_Harness_Webbing_Red'),
-    checker: std({ color: 0xffffff, map: treadPlateTex([5, 5]), bumpMap: treadPlateTex([5, 5], true), bumpScale: 3, metalness: 1, roughness: 0.38, envMapIntensity: 0.6 }, 'MI_Floor_TreadPlate'),
+    checker: std({ color: 0x2a2d32, map: treadPlateTex([5, 5]), bumpMap: treadPlateTex([5, 5], true), bumpScale: 2.2, metalness: 0.85, roughness: 0.48, envMapIntensity: 0.45 }, 'MI_Floor_TreadPlate'),
+    floorMat: std({ color: 0xffffff, map: floorMatTex([4, 4], false), bumpMap: floorMatTex([4, 4], true), bumpScale: 2.4, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.25 }, 'MI_FloorMat_Black_Ribbed'),
     interiorPlastic: std({ ...polymerSet(12), color: 0x151617, roughness: 1.0, normalScale: new THREE.Vector2(0.9, 0.9), envMapIntensity: 0.4 }, 'MI_Interior_Plastic_Matte'),
     interiorMetal: std({ color: 0x70747a, metalness: 1, roughness: 0.5, map: brush, envMapIntensity: 0.6 }, 'MI_Interior_Bulkhead_Aluminium'),
     gripSuede: std({ color: 0xffffff, map: suedeTex([10, 3]), roughness: 1, envMapIntensity: 0.3 }, 'MI_Steering_Suede'),
@@ -290,8 +295,8 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     ledWhite: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xdfeaff, emissiveIntensity: 3.2, roughness: 0.3 }),
     ledRed: new THREE.MeshStandardMaterial({ color: 0xff2010, emissive: 0xff1608, emissiveIntensity: 2.6, roughness: 0.3 }),
     ledAmber: new THREE.MeshStandardMaterial({ color: 0xffa020, emissive: 0xff8a10, emissiveIntensity: 2.0, roughness: 0.3 }),
-    // --- tyres (real rubber normal + roughness; compound tint per surface type)
-    rubber: std({ color: tireTint, roughness: 1.0, roughnessMap: imgTex(rubberR, { repeat: [18, 2], aniso: 8 }), normalMap: imgTex(rubberN, { repeat: [18, 2], aniso: 8 }), normalScale: new THREE.Vector2(1.1, 1.1), metalness: 0 }, 'MI_Tire_Rubber_Tread'),
+    // --- tyres (voluminous vulcanized rubber normal + satin roughness)
+    rubber: std({ color: tireTint, roughness: 0.82, roughnessMap: imgTex(rubberR, { repeat: [14, 3], aniso: 8 }), normalMap: imgTex(rubberN, { repeat: [14, 3], aniso: 16 }), normalScale: new THREE.Vector2(1.65, 1.65), metalness: 0 }, 'MI_Tire_Rubber_Tread'),
     plate: std({ color: 0xffffff, roughness: 0.45, metalness: 0.1 }, 'MI_Plate_Retroreflective'),
     plateFrame: std({ color: 0x131416, roughness: 0.5, metalness: 0.6 }, 'MI_Plate_Frame'),
     strapYellow: std({ color: 0xf2b800, roughness: 0.75 }, 'MI_Tow_Strap'),

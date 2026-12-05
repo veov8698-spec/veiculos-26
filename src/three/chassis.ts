@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Mats } from './materials'
-import { bentTube, cylBetween, type V3, v3 } from './geo'
+import { barBetween, bentTube, cylBetween, type V3, v3 } from './geo'
 
 const mesh = (g: THREE.BufferGeometry, m: THREE.Material, name?: string) => {
   const o = new THREE.Mesh(g, m)
@@ -71,78 +71,125 @@ export function buildAxle(a: AxleSpec, M: Mats): THREE.Group {
     const sg = new THREE.Group()
     sg.name = `Susp_${a.front ? 'F' : 'R'}${side}`
     const t = a.halfTrack
-    const lowerBall = new THREE.Vector3(x, R - 0.12, s * (t - 0.115))
-    const knuckleUp = new THREE.Vector3(x + 0.01, R + 0.14, s * (t - 0.125))
-    // lower A-arm (two legs + bushings)
-    for (const dx of [0.24, -0.26]) {
-      const chassis = new THREE.Vector3(x + dx, R - 0.07, s * 0.3)
-      sg.add(cylBetween(lowerBall, chassis, 0.0125, M.steelPainted, 10))
-      const bush = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.05, 14), M.rubberBlack, 'Arm_Bushing')
+    const lowerBall = new THREE.Vector3(x, R - 0.115, s * (t - 0.11))
+    const knuckleUp = new THREE.Vector3(x + 0.01, R + 0.145, s * (t - 0.12))
+
+    // Beefy forged tubular lower A-arm + reinforcing gusset bridge + bushings
+    const chF = new THREE.Vector3(x + 0.25, R - 0.065, s * 0.28)
+    const chR = new THREE.Vector3(x - 0.26, R - 0.065, s * 0.28)
+    sg.add(cylBetween(lowerBall, chF, 0.016, M.steelPainted, 12))
+    sg.add(cylBetween(lowerBall, chR, 0.016, M.steelPainted, 12))
+    sg.add(cylBetween(lowerBall.clone().lerp(chF, 0.45), lowerBall.clone().lerp(chR, 0.45), 0.012, M.aluminiumDark, 10))
+    for (const chassis of [chF, chR]) {
+      const bush = mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.054, 14), M.rubberBlack, 'Arm_Bushing')
       bush.rotation.x = Math.PI / 2
       bush.position.copy(chassis)
-      bush.rotation.z = 0
       sg.add(bush)
-      const sleeve = mesh(new THREE.CylinderGeometry(0.0125, 0.0125, 0.058, 12), M.aluminium, 'Arm_BushingSleeve')
+      const sleeve = mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.062, 12), M.aluminium, 'Arm_BushingSleeve')
       sleeve.rotation.x = Math.PI / 2
       sleeve.position.copy(chassis)
       sg.add(sleeve)
     }
-    const ball = mesh(new THREE.SphereGeometry(0.02, 14, 10), M.chrome, 'Ball_Joint')
+    const ball = mesh(new THREE.SphereGeometry(0.023, 14, 10), M.chrome, 'Ball_Joint')
     ball.position.copy(lowerBall)
     sg.add(ball)
-    // upper link (rear: wishbone; front: strut only)
-    if (!a.front) {
-      for (const dx of [0.2, -0.2]) sg.add(cylBetween(knuckleUp.clone().add(new THREE.Vector3(0, 0.02, 0)), new THREE.Vector3(x + dx, R + 0.27, s * 0.32), 0.011, M.steelPainted, 10))
+
+    // Upper tubular wishbone on BOTH front & rear for visible motorsport suspension geometry!
+    for (const dx of [0.19, -0.19]) {
+      sg.add(cylBetween(knuckleUp, new THREE.Vector3(x + dx, R + 0.24, s * 0.31), 0.0125, M.aluminium, 10))
     }
-    // coilover
-    const bot = new THREE.Vector3(x - 0.015, R - 0.04, s * (t - 0.145))
-    const top = new THREE.Vector3(x + 0.015, a.strutTopY, s * (t - 0.275))
+    const upBall = mesh(new THREE.SphereGeometry(0.018, 12, 10), M.chrome, 'Upper_Uniball')
+    upBall.position.copy(knuckleUp)
+    sg.add(upBall)
+
+    // Long-travel WRC inverted coilover (anodized 52mm damper + dual-rate helper & main springs!)
+    const bot = new THREE.Vector3(x - 0.02, R - 0.045, s * (t - 0.145))
+    const top = new THREE.Vector3(x + 0.015, a.strutTopY, s * (t - 0.245))
     const dir = top.clone().sub(bot)
     const L = dir.length()
-    const damper = cylBetween(bot, bot.clone().addScaledVector(dir.clone().normalize(), L * 0.5), 0.03, M.damper)
+    const uDir = dir.clone().normalize()
+
+    const damper = cylBetween(bot, bot.clone().addScaledVector(uDir, L * 0.54), 0.033, M.damper)
     damper.name = 'Damper_Body'
     sg.add(damper)
-    const rod = cylBetween(bot.clone().addScaledVector(dir.clone().normalize(), L * 0.5), top, 0.0095, M.damperRod)
+    const rod = cylBetween(bot.clone().addScaledVector(uDir, L * 0.54), top, 0.012, M.damperRod)
     rod.name = 'Damper_Rod'
     sg.add(rod)
-    sg.add(coil(bot.clone().addScaledVector(dir.clone().normalize(), L * 0.16), top.clone().addScaledVector(dir.clone().normalize(), -0.03), 0.052, 0.0052, 7.5, M))
-    const seat = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.008, 24), M.aluminiumDark, 'Spring_Perch')
-    seat.position.copy(bot).addScaledVector(dir.clone().normalize(), L * 0.15)
-    seat.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize())
-    sg.add(seat)
-    const topMount = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 24), M.aluminium, 'Strut_TopMount')
+
+    // Polyurethane orange bump stop on shaft
+    const bump = mesh(new THREE.CylinderGeometry(0.021, 0.024, 0.045, 16), M.foam, 'Bump_Stop')
+    bump.position.copy(top).addScaledVector(uDir, -0.07)
+    bump.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), uDir)
+    sg.add(bump)
+
+    // Helper spring (lower, tight turns) + anodized divider collar + main rally coil spring (upper)
+    const pHelper0 = bot.clone().addScaledVector(uDir, L * 0.14)
+    const pCollar = bot.clone().addScaledVector(uDir, L * 0.34)
+    const pMain1 = top.clone().addScaledVector(uDir, -0.032)
+    sg.add(coil(pHelper0, pCollar, 0.054, 0.005, 4.5, M))
+    sg.add(coil(pCollar.clone().addScaledVector(uDir, 0.012), pMain1, 0.056, 0.0068, 6.5, M))
+
+    for (const [pt, rad, nm] of [
+      [pHelper0, 0.062, 'Spring_Perch_Low'],
+      [pCollar, 0.061, 'Spring_Tender_Collar'],
+    ] as [THREE.Vector3, number, string][]) {
+      const seat = mesh(new THREE.CylinderGeometry(rad, rad, 0.011, 24), M.caliper, nm)
+      seat.position.copy(pt)
+      seat.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), uDir)
+      sg.add(seat)
+    }
+
+    const topMount = mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.022, 24), M.aluminium, 'Strut_TopMount')
     topMount.position.copy(top)
-    topMount.quaternion.copy(seat.quaternion)
+    topMount.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), uDir)
     sg.add(topMount)
-    // knuckle clamp to damper
-    const clamp = mesh(new THREE.BoxGeometry(0.05, 0.07, 0.04), M.aluminiumDark, 'Strut_Clamp')
-    clamp.position.copy(bot.clone().add(new THREE.Vector3(0.0, 0.06, 0.02 * s)))
+
+    // Kevlar suspension droop-limit strap (iconic WRC detail!)
+    const strapTop = top.clone().add(new THREE.Vector3(-0.07, -0.02, 0))
+    const strapBot = lowerBall.clone().add(new THREE.Vector3(-0.05, 0.02, -s * 0.04))
+    sg.add(barBetween(strapTop, strapBot, 0.024, 0.005, M.strapYellow))
+
+    // Knuckle clevis clamp
+    const clamp = mesh(new THREE.BoxGeometry(0.058, 0.085, 0.046), M.aluminiumDark, 'Strut_Clamp')
+    clamp.position.copy(bot.clone().add(new THREE.Vector3(0.0, 0.05, 0.018 * s)))
     sg.add(clamp)
-    // remote reservoir
-    const resA = top.clone().add(new THREE.Vector3(-0.1, -0.08, 0.0))
-    const res = cylBetween(resA, resA.clone().add(new THREE.Vector3(0, 0.12, 0)), 0.02, M.aluminiumDark)
+
+    // Piggyback external nitrogen reservoir + anodized cap + braided hose
+    const resA = top.clone().add(new THREE.Vector3(-0.095, -0.1, s * 0.02))
+    const res = cylBetween(resA, resA.clone().add(new THREE.Vector3(0, 0.135, 0)), 0.023, M.aluminium)
     res.name = 'Damper_Reservoir'
     sg.add(res)
-    const resCap = mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.012, 16), M.caliper, 'Reservoir_Cap')
-    resCap.position.copy(resA).add(new THREE.Vector3(0, 0.126, 0))
+    const resCap = mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.014, 16), M.caliper, 'Reservoir_Cap')
+    resCap.position.copy(resA).add(new THREE.Vector3(0, 0.142, 0))
     sg.add(resCap)
-    sg.add(mesh(bentTube([[bot.x - 0.01, bot.y + 0.2, bot.z], [resA.x, resA.y + 0.02, resA.z + 0.0]], 0.0055, 0.03, 8), M.rubberBlack, 'Damper_Hose'))
-    // tie rod / toe link
+    sg.add(mesh(bentTube([[bot.x - 0.01, bot.y + 0.18, bot.z], [resA.x, resA.y + 0.02, resA.z]], 0.006, 0.03, 8), M.stainless, 'Damper_Hose'))
+
+    // Tie rod / toe link
     const tr = new THREE.Vector3(x - 0.14, R + 0.02, s * 0.2)
-    sg.add(cylBetween(new THREE.Vector3(x - 0.13, R + 0.02, s * (t - 0.12)), tr, 0.008, M.stainless, 10))
-    const rodEnd = mesh(new THREE.SphereGeometry(0.014, 12, 8), M.chrome, 'TieRod_End')
+    sg.add(cylBetween(new THREE.Vector3(x - 0.13, R + 0.02, s * (t - 0.12)), tr, 0.0095, M.stainless, 10))
+    const rodEnd = mesh(new THREE.SphereGeometry(0.015, 12, 8), M.chrome, 'TieRod_End')
     rodEnd.position.set(x - 0.13, R + 0.02, s * (t - 0.12))
     sg.add(rodEnd)
-    // driveshaft + CV boots
+
+    // Heavy-duty rally half-shaft + CV boots
     if (a.drive) {
-      const outerCv = new THREE.Vector3(x, R - 0.02, s * (t - 0.14))
+      const outerCv = new THREE.Vector3(x, R - 0.02, s * (t - 0.135))
       const innerCv = new THREE.Vector3(x, R - 0.045, s * 0.17)
-      sg.add(cylBetween(innerCv, outerCv, 0.0165, M.stainless, 14))
-      const boot1 = cvBoot(outerCv, outerCv.clone().lerp(innerCv, 0.18), M)
-      const boot2 = cvBoot(innerCv, innerCv.clone().lerp(outerCv, 0.18), M)
-      sg.add(boot1, boot2)
+      sg.add(cylBetween(innerCv, outerCv, 0.0185, M.steelPainted, 14))
+      sg.add(cvBoot(outerCv, outerCv.clone().lerp(innerCv, 0.2), M))
+      sg.add(cvBoot(innerCv, innerCv.clone().lerp(outerCv, 0.2), M))
     }
+
+    sg.userData.baseY = 0
     g.add(sg)
+  }
+  // Tubular subframe crossmember connecting left/right suspension pickups (eliminates floating look!)
+  const subY = R - 0.075
+  for (const dx of [-0.26, 0.25]) {
+    g.add(cylBetween(new THREE.Vector3(x + dx, subY, -0.3), new THREE.Vector3(x + dx, subY, 0.3), 0.018, M.steelPainted, 12))
+  }
+  for (const s of [-1, 1]) {
+    g.add(cylBetween(new THREE.Vector3(x - 0.26, subY, s * 0.28), new THREE.Vector3(x + 0.25, subY, s * 0.28), 0.018, M.steelPainted, 12))
   }
   // anti-roll bar
   const arbY = R - 0.09
@@ -328,63 +375,70 @@ export function buildFrontEnd(M: Mats, frontX: number, y: number, hw: number): T
   return g
 }
 
-export function buildUnderbody(M: Mats, opts: { frontX: number; rearX: number; y0f: number; y0r: number; hw: number; propeller: boolean }): THREE.Group {
+export function buildUnderbody(M: Mats, opts: { frontX: number; rearX: number; y0f: number; y0r: number; y0?: number; bodyHw?: number; hw: number; propeller: boolean }): THREE.Group {
   const g = new THREE.Group()
   g.name = 'Underbody'
   const { frontX, rearX, y0f, y0r, hw } = opts
-  // skid plates
+  const yMid = opts.y0 ?? Math.min(y0f, y0r)
+  const panW = (opts.bodyHw ?? 0.78) * 1.62
+
+  // Sculpted Kevlar/Carbon composite side underfloor panels + longitudinal frame rails
+  const spanX = (frontX - 0.65) - (rearX + 0.45)
+  if (spanX > 0.4) {
+    const cx = (frontX - 0.65 + rearX + 0.45) / 2
+    for (const sgn of [-1, 1]) {
+      const sidePan = mesh(new THREE.BoxGeometry(spanX, 0.01, (panW - 0.24) / 2), M.plasticTrim, 'Underfloor_SideTray')
+      sidePan.position.set(cx, yMid + 0.004, sgn * ((panW + 0.24) / 4))
+      g.add(sidePan)
+      for (let i = 0; i <= 2; i++) {
+        const rail = mesh(new THREE.BoxGeometry(spanX * 0.94, 0.016, 0.022), M.steelPainted, 'Chassis_FrameRail')
+        rail.position.set(cx, yMid - 0.004, sgn * (0.2 + i * 0.16))
+        g.add(rail)
+      }
+    }
+    const tunShield = mesh(new THREE.BoxGeometry(spanX * 0.92, 0.006, 0.24), M.heatShield, 'Tunnel_HeatShield')
+    tunShield.position.set(cx, yMid + 0.075, 0)
+    g.add(tunShield)
+  }
+
+  // Heavy-duty duralumin front & rear rally skid plates
   const mk = (x0: number, x1: number, y: number, w: number, name: string) => {
     const L = x1 - x0
     const plate = mesh(new THREE.BoxGeometry(L, 0.008, w), M.armorPlate, name)
     plate.position.set((x0 + x1) / 2, y, 0)
     g.add(plate)
-    const rib = new THREE.InstancedMesh(new THREE.BoxGeometry(0.012, 0.012, w * 0.9), M.armorPlate, 6)
+    const rib = new THREE.InstancedMesh(new THREE.BoxGeometry(L * 0.9, 0.01, 0.014), M.armorPlate, 5)
     const m4 = new THREE.Matrix4()
-    for (let i = 0; i < 6; i++) {
-      m4.setPosition(x0 + 0.1 + (i * (L - 0.2)) / 5, y - 0.008, 0)
+    for (let i = 0; i < 5; i++) {
+      m4.setPosition((x0 + x1) / 2, y - 0.006, (i - 2) * (w * 0.19))
       rib.setMatrixAt(i, m4)
     }
     rib.name = name + '_Ribs'
     g.add(rib)
-    const boltG = new THREE.CylinderGeometry(0.008, 0.008, 0.006, 6)
-    const bolts = new THREE.InstancedMesh(boltG, M.bolt, 16)
-    for (let i = 0; i < 16; i++) {
-      m4.setPosition(x0 + 0.05 + (i % 8) * ((L - 0.1) / 7), y - 0.007, (i < 8 ? -1 : 1) * (w / 2 - 0.04))
-      bolts.setMatrixAt(i, m4)
-    }
-    g.add(bolts)
   }
-  mk(frontX - 0.55, frontX + 0.45 - 0.5, y0f - 0.012, hw * 1.15, 'SkidPlate_Front')
-  mk(rearX - 0.3, rearX + 0.55, y0r - 0.012, hw * 1.05, 'SkidPlate_Rear')
-  // prop-shaft with centre bearing and u-joints
+  mk(frontX - 0.62, frontX - 0.06, y0f + 0.002, Math.max(hw * 2.8, 0.72), 'SkidPlate_Front')
+  mk(rearX - 0.22, rearX + 0.36, y0r + 0.004, Math.max(hw * 2.6, 0.66), 'SkidPlate_Rear')
+
+  // Prop-shaft tucked cleanly inside central tunnel
   if (opts.propeller) {
-    const y = 0.26
-    const p = cylBetween(new THREE.Vector3(frontX - 0.2, y, 0), new THREE.Vector3(rearX + 0.1, y, 0), 0.04, M.steelPainted, 20)
-    p.rotation.set(0, 0, 0)
-    p.name = 'Propshaft'
+    const y = Math.max(yMid + 0.055, 0.24)
+    const L = Math.max(0.4, frontX - 0.55 - (rearX + 0.15))
+    const p = mesh(new THREE.CylinderGeometry(0.032, 0.032, L, 20), M.steelPainted, 'Propshaft')
     p.rotation.z = Math.PI / 2
-    p.position.set((frontX + rearX) / 2 - 0.05, y, 0)
-    p.scale.y = 1
+    p.position.set((frontX - 0.55 + rearX + 0.15) / 2, y, 0)
     g.add(p)
-    const L = frontX - rearX - 0.3
-    p.geometry = new THREE.CylinderGeometry(0.04, 0.04, L, 20)
-    for (const px of [frontX - 0.2, rearX + 0.1]) {
-      const uj = mesh(new THREE.BoxGeometry(0.07, 0.07, 0.07), M.aluminiumDark, 'UniversalJoint')
-      uj.position.set(px, y, 0)
-      g.add(uj)
-    }
-    const cb = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 20), M.rubberBlack, 'CentreBearing')
+    const cb = mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.045, 20), M.rubberBlack, 'CentreBearing')
     cb.rotation.z = Math.PI / 2
-    cb.position.set((frontX + rearX) / 2 - 0.05, y, 0)
+    cb.position.set((frontX - 0.55 + rearX + 0.15) / 2, y, 0)
     g.add(cb)
   }
-  // fuel tank (rear) + straps
-  const tank = mesh(new THREE.BoxGeometry(0.62, 0.18, hw * 1.0), M.steelPainted, 'FuelTank')
-  tank.position.set(rearX + 0.1, y0r + 0.1, 0)
+  // FIA Kevlar fuel cell + anodized straps
+  const tank = mesh(new THREE.BoxGeometry(0.52, 0.16, 0.58), M.steelPainted, 'FuelTank')
+  tank.position.set(rearX + 0.38, y0r + 0.1, 0)
   g.add(tank)
-  for (const dx of [-0.2, 0.2]) {
-    const strap = mesh(new THREE.BoxGeometry(0.035, 0.2, hw * 1.02), M.aluminiumDark, 'TankStrap')
-    strap.position.set(rearX + 0.1 + dx, y0r + 0.1, 0)
+  for (const dz of [-0.2, 0.2]) {
+    const strap = mesh(new THREE.BoxGeometry(0.54, 0.175, 0.03), M.aluminium, 'TankStrap')
+    strap.position.set(rearX + 0.38, y0r + 0.1, dz)
     g.add(strap)
   }
   return g
