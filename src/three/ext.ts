@@ -24,10 +24,20 @@ function frameShape(w: number, h: number, r: number, t: number) {
 }
 
 export type HeadKind = 'dual' | 'round' | 'slim' | 'quad'
+export type TailKind = 'cClamp' | 'arrowMatrix' | 'lightBlade' | 'quadRing' | 'verticalFang'
 
-/** Builds a smooth 3D convex optical lens dome (+x outward) from a 2D shape (shape X -> -local Z) */
+/** Builds a smooth, densely subdivided 3D convex optical lens dome (+x outward) from a 2D shape so 3D body-bending is silky smooth */
 function convexLensGeo(shape: THREE.Shape, hw: number, hh: number, bulge: number) {
-  const g = extrudeX(shape, 0.007, 0.003)
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.007,
+    bevelEnabled: true,
+    bevelThickness: 0.0025,
+    bevelSize: 0.0025,
+    bevelSegments: 2,
+    curveSegments: 28,
+  })
+  g.rotateY(Math.PI / 2)
+  // Tessellate long triangles if needed? ExtrudeGeometry cap uses shape points (28 per curve = ~120 perimeter pts).
   const pos = g.attributes.position
   for (let i = 0; i < pos.count; i++) {
     const px = pos.getX(i),
@@ -193,80 +203,297 @@ export function headlight(w: number, h: number, depth: number, kind: HeadKind, M
   return g
 }
 
-/** Organic WRC Rally1 swept almond / cat-eye tail lamp with convex refractive ruby dome & crisp perimeter contour! */
-export function taillight(w: number, h: number, depth: number, M: Mats, mirrored = false): THREE.Group {
+/**
+ * 5 Distinct Realistic WRC Rear Taillight Architectures (designed to be 3D-bent around the car's rear corner crease!):
+ * - 'cClamp': Toyota GR Yaris Rally1 stepped 3D ruby C-hook + recessed smoked pocket + gloss-black upper garnish brow
+ * - 'arrowMatrix': Škoda Fabia RS Rally2 angular crystalline wedge + triple illuminated 3D chevron blades
+ * - 'lightBlade': Hyundai / Cyber Hyper-Rally sleek smoked-clear dome + twin horizontal laser bars & 3D pixel cubes
+ * - 'quadRing': Twin recessed 3D glowing afterburner turbine halos + chrome reflector bowls
+ * - 'verticalFang': Aggressive 3-claw diagonal laser fangs inside a dark smoked stepped housing
+ */
+export function taillight(w: number, h: number, depth: number, kind: TailKind, M: Mats, mirrored = false): THREE.Group {
   const g = new THREE.Group()
   g.name = 'Taillight'
   const outSgn = mirrored ? -1 : 1
-  const hw = w * 0.52
-  const hh = h * 0.54
+  const hw = w * 0.5
+  const hh = h * 0.52
 
-  const makeAlmond = (scaleW: number, scaleH: number) => {
+  const makeOutline = (sw: number, sh: number) => {
     const s = new THREE.Shape()
-    const xOut = -(outSgn * hw * scaleW)
-    const xIn = -(-outSgn * hw * scaleW)
-    const yTop = hh * scaleH
-    const yBot = -hh * scaleH
-    s.moveTo(xIn, yTop * 0.14)
-    s.quadraticCurveTo(xIn * 0.35, yTop * 1.02, xOut * 0.45, yTop * 0.98)
-    s.quadraticCurveTo(xOut * 1.06, yTop * 0.92, xOut * 1.04, yTop * 0.08)
-    s.quadraticCurveTo(xOut * 1.02, yBot * 0.96, xOut * 0.35, yBot * 0.96)
-    s.quadraticCurveTo(xIn * 0.3, yBot * 0.78, xIn, yTop * 0.14)
+    const xOut = -(outSgn * hw * sw)
+    const xIn = -(-outSgn * hw * sw)
+    const yTop = hh * sh
+    const yBot = -hh * sh
+
+    if (kind === 'arrowMatrix') {
+      // Sharp crystalline Škoda Fabia RS Rally2 wedge (all edges use curves so curveSegments=28 subdivides for smooth 3D bending!)
+      s.moveTo(xIn, yTop * 0.34)
+      s.quadraticCurveTo(xIn * 0.62, yTop * 0.64, xIn * 0.25, yTop * 0.92)
+      s.quadraticCurveTo(xOut * 0.55, yTop * 1.04, xOut * 1.0, yTop * 0.88)
+      s.quadraticCurveTo(xOut * 1.04, yTop * 0.05, xOut * 0.92, yBot * 0.86)
+      s.quadraticCurveTo(xOut * 0.58, yBot * 0.92, xOut * 0.22, yBot * 0.94)
+      s.quadraticCurveTo(xIn * 0.18, yBot * 0.58, xIn * 0.58, yBot * 0.24)
+      s.quadraticCurveTo(xIn * 0.8, yTop * 0.05, xIn, yTop * 0.34)
+    } else if (kind === 'lightBlade') {
+      // Sleek cyber aerodynamic blade with tapered swept tips
+      const k = 0.82
+      s.moveTo(xIn, yTop * 0.18 * k)
+      s.quadraticCurveTo(0, yTop * 0.88 * k, xOut * 0.98, yTop * 0.68 * k)
+      s.quadraticCurveTo(xOut * 1.04, 0, xOut * 0.92, yBot * 0.72 * k)
+      s.quadraticCurveTo(0, yBot * 0.86 * k, xIn * 0.96, yBot * 0.32 * k)
+      s.quadraticCurveTo(xIn * 0.98, 0, xIn, yTop * 0.18 * k)
+    } else if (kind === 'quadRing') {
+      // Rounded twin-pod GT stadium housing
+      s.moveTo(xIn * 0.94, yTop * 0.42)
+      s.quadraticCurveTo(xIn * 0.45, yTop * 0.98, xOut * 0.45, yTop * 0.98)
+      s.quadraticCurveTo(xOut * 1.02, yTop * 0.92, xOut * 1.02, 0)
+      s.quadraticCurveTo(xOut * 1.02, yBot * 0.92, xOut * 0.45, yBot * 0.98)
+      s.quadraticCurveTo(xIn * 0.45, yBot * 0.98, xIn * 0.94, yBot * 0.42)
+      s.quadraticCurveTo(xIn * 1.04, 0, xIn * 0.94, yTop * 0.42)
+    } else if (kind === 'verticalFang') {
+      // Aggressive angular 3-claw housing (subdivided edges for smooth corner wrap!)
+      s.moveTo(xIn * 0.95, yTop * 0.58)
+      s.quadraticCurveTo((xIn * 0.95 + xOut * 0.62) * 0.5, yTop * 0.82, xOut * 0.62, yTop * 1.02)
+      s.quadraticCurveTo(xOut * 0.84, yTop * 0.8, xOut * 1.02, yTop * 0.54)
+      s.quadraticCurveTo(xOut * 1.01, -yTop * 0.1, xOut * 0.96, yBot * 0.78)
+      s.quadraticCurveTo(xOut * 0.58, yBot * 0.91, xOut * 0.18, yBot * 1.0)
+      s.quadraticCurveTo(xIn * 0.4, yBot * 0.74, xIn * 0.95, yBot * 0.48)
+      s.quadraticCurveTo(xIn * 0.98, 0, xIn * 0.95, yTop * 0.58)
+    } else {
+      // 'cClamp': Authentic Toyota GR Yaris Rally1 stepped C-clamp contour
+      s.moveTo(xIn, yTop * 0.55)
+      s.quadraticCurveTo(xIn * 0.15, yTop * 1.0, xOut * 0.65, yTop * 1.0)
+      s.quadraticCurveTo(xOut * 1.03, yTop * 0.94, xOut * 1.02, yTop * 0.08)
+      s.quadraticCurveTo(xOut * 1.0, yBot * 0.95, xOut * 0.42, yBot * 0.98)
+      s.quadraticCurveTo(xIn * 0.25, yBot * 0.94, xIn * 0.96, yBot * 0.52)
+      s.quadraticCurveTo(xIn * 0.99, 0, xIn, yTop * 0.55)
+    }
     return s
   }
 
-  // Tapered gloss-carbon housing shell (tapered rear ensures ZERO rectangular corner ever pokes out!)
-  const housingGeo = extrudeX(makeAlmond(1.03, 1.04), depth, 0.005)
-  housingGeo.translate(-depth * 0.5 - 0.004, 0, 0)
-  const hp = housingGeo.attributes.position
-  for (let i = 0; i < hp.count; i++) {
-    if (hp.getX(i) < -0.015) {
-      hp.setY(i, hp.getY(i) * 0.7)
-      hp.setZ(i, hp.getZ(i) * 0.74)
-    }
-  }
-  housingGeo.computeVertexNormals()
+  // Subdivided flush housing shell (shallow depth so nothing ever pokes inside or outside!)
+  const housingGeo = new THREE.ExtrudeGeometry(makeOutline(1.02, 1.03), {
+    depth: Math.min(depth, 0.028),
+    bevelEnabled: true,
+    bevelThickness: 0.003,
+    bevelSize: 0.003,
+    bevelSegments: 2,
+    curveSegments: 28,
+  })
+  housingGeo.rotateY(Math.PI / 2)
+  housingGeo.translate(-Math.min(depth, 0.028) + 0.002, 0, 0)
   g.add(mesh(housingGeo, M.glossBlack, 'Taillight_Housing'))
 
-  const reflGeo = extrudeX(makeAlmond(0.9, 0.88), 0.008, 0.002)
-  reflGeo.translate(-0.006, 0, 0)
-  g.add(mesh(reflGeo, M.reflector, 'Reflector'))
+  // Deep matte-black / dark-chrome internal multi-chamber reflector well
+  const reflGeo = new THREE.ExtrudeGeometry(makeOutline(0.92, 0.9), {
+    depth: 0.006,
+    bevelEnabled: false,
+    curveSegments: 24,
+  })
+  reflGeo.rotateY(Math.PI / 2)
+  reflGeo.translate(-0.003, 0, 0)
+  g.add(mesh(reflGeo, M.satinBlack, 'Taillight_InnerChamber'))
 
-  // Smooth high-segment 3D Glowing Neon C-Clamp Contour + Twin Inner Razor Blades!
-  const zOut = outSgn * hw * 0.8
-  const zIn = -outSgn * hw * 0.72
-  const cPts: V3[] = [
-    [0.01, hh * 0.36, zIn * 0.72],
-    [0.012, hh * 0.66, 0],
-    [0.013, hh * 0.62, zOut * 0.82],
-    [0.014, hh * 0.06, zOut * 0.95],
-    [0.013, -hh * 0.58, zOut * 0.72],
-    [0.012, -hh * 0.54, 0],
-    [0.01, -hh * 0.12, zIn * 0.74],
-  ]
-  g.add(mesh(bentTube(cPts, 0.0088, 0.04, 14, 64), M.ledRed, 'LED_Brake'))
-  g.add(mesh(bentTube(cPts.map(([x, y, z]) => [x + 0.003, y, z] as V3), 0.0038, 0.04, 10, 64), M.ledWhite, 'LED_SignatureCore'))
+  const zOut = outSgn * hw * 0.84
+  const zIn = -outSgn * hw * 0.82
+  const sampleZ = (t0: number, t1: number, n: number, yFn: (u: number) => number, xOff = 0.008): V3[] => {
+    const pts: V3[] = []
+    for (let i = 0; i <= n; i++) {
+      const u = i / n
+      const t = t0 + (t1 - t0) * u
+      pts.push([xOff, yFn(u), zIn + (zOut - zIn) * t])
+    }
+    return pts
+  }
 
-  g.add(mesh(bentTube([[0.011, hh * 0.09, zIn * 0.78], [0.012, hh * 0.07, zOut * 0.48]], 0.0052, 0.02, 10, 24), M.ledRed, 'LED_Brake'))
-  g.add(mesh(bentTube([[0.011, -hh * 0.09, zIn * 0.58], [0.012, -hh * 0.11, zOut * 0.42]], 0.0042, 0.02, 8, 24), M.ledAmber, 'LED_Turn'))
+  if (kind === 'cClamp') {
+    // GR Yaris Rally1 thick 3D glowing ruby C-hook wrapping outer edge + recessed piano-black inner pocket!
+    const cPts: V3[] = [
+      [0.008, hh * 0.58, zIn * 0.92],
+      [0.009, hh * 0.72, zIn * 0.35],
+      [0.01, hh * 0.74, zOut * 0.35],
+      [0.011, hh * 0.68, zOut * 0.86],
+      [0.012, 0, zOut * 0.94],
+      [0.011, -hh * 0.66, zOut * 0.78],
+      [0.01, -hh * 0.72, zOut * 0.2],
+      [0.009, -hh * 0.64, zIn * 0.75],
+    ]
+    g.add(mesh(bentTube(cPts, 0.0095, 0.03, 14, 56), M.ledRed, 'LED_Brake'))
+    g.add(mesh(bentTube(cPts.map(([x, y, z]) => [x + 0.003, y, z] as V3), 0.0036, 0.03, 10, 56), M.ledWhite, 'LED_SignatureCore'))
+    // Sculpted dark smoked inner pocket block (exact black island inside the GR Yaris C-ring!)
+    const coreSh = makeOutline(0.54, 0.46)
+    const coreGeo = extrudeX(coreSh, 0.01, 0.002)
+    coreGeo.translate(0.002, 0, -zIn * 0.18)
+    g.add(mesh(coreGeo, M.glossBlack, 'Taillight_SmokedCore'))
+    // Lower amber turn strip + reverse LED bar
+    g.add(mesh(bentTube(sampleZ(0.08, 0.62, 12, (u) => -hh * (0.14 + 0.06 * u), 0.009), 0.0042, 0.02, 8, 24), M.ledAmber, 'LED_Turn'))
+    g.add(mesh(bentTube(sampleZ(0.06, 0.42, 10, () => hh * 0.14, 0.009), 0.0045, 0.02, 8, 20), M.ledWhite, 'LED_Reverse'))
+    // Sculpted gloss-black aerodynamic upper garnish brow (matches GR Yaris photo!)
+    g.add(mesh(bentTube(sampleZ(0.0, 1.02, 18, (u) => hh * (0.76 + 0.22 * Math.sin(u * Math.PI * 0.7)), 0.014), 0.009, 0.03, 10, 36), M.glossBlack, 'Taillight_UpperBrow'))
+  } else if (kind === 'arrowMatrix') {
+    // Škoda Fabia RS Rally2 crystalline upper light-bar + 3 sharp illuminated chevron blades!
+    g.add(mesh(bentTube(sampleZ(0.04, 0.96, 18, (u) => hh * (0.42 + 0.34 * u), 0.01), 0.0072, 0.02, 12, 40), M.ledRed, 'LED_Brake'))
+    g.add(mesh(bentTube(sampleZ(0.08, 0.92, 18, (u) => -hh * (0.28 + 0.42 * u), 0.009), 0.0058, 0.02, 10, 36), M.ledRed, 'LED_Brake'))
+    for (let k = 0; k < 3; k++) {
+      const tc = 0.28 + k * 0.24
+      const chev: V3[] = [
+        [0.009, hh * (0.34 + 0.2 * tc), zIn + (zOut - zIn) * (tc - 0.06)],
+        [0.012, hh * 0.04, zIn + (zOut - zIn) * (tc + 0.07)],
+        [0.009, -hh * (0.24 + 0.2 * tc), zIn + (zOut - zIn) * (tc - 0.04)],
+      ]
+      g.add(mesh(bentTube(chev, 0.0055, 0.012, 10, 24), M.ledRed, 'LED_Brake'))
+    }
+    g.add(mesh(bentTube(sampleZ(0.06, 0.68, 14, (u) => -hh * (0.04 + 0.08 * u), 0.01), 0.0042, 0.02, 8, 24), M.ledAmber, 'LED_Turn'))
+    g.add(mesh(bentTube(sampleZ(0.05, 0.36, 10, () => hh * 0.08, 0.009), 0.0042, 0.02, 8, 18), M.ledWhite, 'LED_Reverse'))
+  } else if (kind === 'lightBlade') {
+    // Cyber Twin-Blade + 6 Parametric 3D Illuminated Pixel Blocks!
+    g.add(mesh(bentTube(sampleZ(0.02, 0.98, 20, (u) => hh * (0.22 + 0.24 * Math.sin(u * Math.PI)), 0.011), 0.0068, 0.02, 12, 44), M.ledRed, 'LED_Brake'))
+    g.add(mesh(bentTube(sampleZ(0.06, 0.94, 18, (u) => -hh * (0.24 + 0.16 * Math.sin(u * Math.PI)), 0.01), 0.005, 0.02, 10, 36), M.ledRed, 'LED_Brake'))
+    for (let p = 0; p < 6; p++) {
+      const tp = 0.16 + p * 0.14
+      const pix = mesh(new THREE.BoxGeometry(0.008, hh * 0.2, Math.abs(zOut - zIn) * 0.075), p === 5 ? M.ledAmber : M.ledRed, p === 5 ? 'LED_Turn' : 'LED_Brake')
+      pix.position.set(0.01, 0, zIn + (zOut - zIn) * tp)
+      g.add(pix)
+    }
+    g.add(mesh(bentTube(sampleZ(0.04, 0.34, 8, () => -hh * 0.02, 0.009), 0.0042, 0.015, 8, 16), M.ledWhite, 'LED_Reverse'))
+  } else if (kind === 'quadRing') {
+    // Twin 3D Recessed Afterburner Halos + Chrome Reflector Bowls!
+    for (const [tc, rScale, innerMat, innerName] of [
+      [0.3, 0.58, M.ledWhite, 'LED_Reverse'],
+      [0.72, 0.66, M.ledAmber, 'LED_Turn'],
+    ] as [number, number, THREE.Material, string][]) {
+      const zc = zIn + (zOut - zIn) * tc
+      const rRing = hh * rScale
+      const ringPts: V3[] = []
+      for (let a = 0; a <= 28; a++) {
+        const ang = (a / 28) * Math.PI * 2
+        ringPts.push([0.01, Math.sin(ang) * rRing, zc + Math.cos(ang) * rRing * 1.08])
+      }
+      g.add(mesh(bentTube(ringPts, 0.0072, 0.015, 12, 44), M.ledRed, 'LED_Brake'))
+      const bowl = mesh(new THREE.CylinderGeometry(rRing * 0.85, rRing * 0.45, 0.01, 24), M.reflector, 'Ring_Reflector')
+      bowl.rotation.z = Math.PI / 2
+      bowl.position.set(0.004, 0, zc)
+      const core = mesh(new THREE.CylinderGeometry(rRing * 0.28, rRing * 0.28, 0.008, 18), innerMat, innerName)
+      core.rotation.z = Math.PI / 2
+      core.position.set(0.009, 0, zc)
+      g.add(bowl, core)
+    }
+  } else {
+    // 'verticalFang': 3 Aggressive Angled 3D Laser Claws + Upper DRL Brow!
+    g.add(mesh(bentTube(sampleZ(0.05, 0.94, 16, (u) => hh * (0.48 + 0.32 * u), 0.01), 0.0062, 0.02, 10, 36), M.ledRed, 'LED_Brake'))
+    for (let k = 0; k < 3; k++) {
+      const tc = 0.24 + k * 0.28
+      const fangPts: V3[] = [
+        [0.01, hh * (0.44 + k * 0.12), zIn + (zOut - zIn) * (tc + 0.08)],
+        [0.013, 0, zIn + (zOut - zIn) * (tc + 0.02)],
+        [0.01, -hh * (0.58 + k * 0.08), zIn + (zOut - zIn) * (tc - 0.07)],
+      ]
+      g.add(mesh(bentTube(fangPts, 0.0076, 0.02, 12, 28), M.ledRed, 'LED_Brake'))
+    }
+    g.add(mesh(bentTube(sampleZ(0.08, 0.55, 10, () => -hh * 0.52, 0.009), 0.0045, 0.015, 8, 20), M.ledAmber, 'LED_Turn'))
+    g.add(mesh(bentTube(sampleZ(0.06, 0.32, 8, () => -hh * 0.28, 0.009), 0.0042, 0.015, 8, 16), M.ledWhite, 'LED_Reverse'))
+  }
 
-  const revBulb = mesh(new THREE.BoxGeometry(0.006, hh * 0.16, hw * 0.34), M.ledWhite, 'LED_Reverse')
-  revBulb.position.set(0.009, -hh * 0.24, zIn * 0.28)
-  g.add(revBulb)
-
-  // Convex Refractive Ruby Polycarbonate Outer Dome + Gloss-Black Ceramic Perimeter Contour!
-  const mainShape = makeAlmond(1.0, 1.0)
-  const bulge = 0.02
-  const lens = mesh(convexLensGeo(mainShape, hw, hh, bulge), M.lensRed, 'Lens_Red')
-  lens.position.x = 0.008
+  // Convex Refractive Outer Polycarbonate Dome (smoked-clear on 'lightBlade' & 'cClamp' inner contrast, deep ruby on classic/arrow/fang!)
+  const mainShape = makeOutline(1.0, 1.0)
+  const bulge = 0.012
+  const lensMat = kind === 'lightBlade' ? M.lensClear : M.lensRed
+  const lens = mesh(convexLensGeo(mainShape, hw, hh, bulge), lensMat, 'Lens_Red')
+  lens.position.x = 0.006
   lens.castShadow = false
   lens.renderOrder = 4
   g.add(lens)
 
-  g.add(contourRingMesh(mainShape, hw, hh, bulge, 0.0068, M.rubberSeal, 'Taillight_PerimeterContour'))
-  g.add(contourRingMesh(makeAlmond(0.92, 0.9), hw, hh, bulge * 0.8, 0.0022, M.chrome, 'Taillight_InnerContour'))
+  g.add(contourRingMesh(mainShape, hw, hh, bulge, 0.0062, M.glossBlack, 'Taillight_PerimeterContour'))
+  g.add(contourRingMesh(makeOutline(0.93, 0.91), hw, hh, bulge * 0.8, 0.0022, M.rubberSeal, 'Taillight_InnerContour'))
 
   return g
+}
+
+/** Heavy-duty matte-black painted steel rally security grille / louvered armor replacing glass on hardcore rally/raid specs! */
+export function steelWindowGrille(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  c: THREE.Vector3,
+  d: THREE.Vector3,
+  hint: THREE.Vector3,
+  M: Mats,
+  rearWindow = false,
+): THREE.Group {
+  const grp = new THREE.Group()
+  grp.name = rearWindow ? 'Steel_RearGrille' : 'Steel_WindowGrille'
+
+  const rawN = new THREE.Vector3().crossVectors(b.clone().sub(a), d.clone().sub(a))
+  const flip = rawN.dot(hint) < 0
+  const N = rawN.normalize()
+  if (flip) N.negate()
+
+  // 1) Recessed dark steel perforated mesh core + deep interior shadow backing
+  const meshPlate = mesh(
+    flip ? slab([a, d, c, b], 0.005, 0.003) : slab([a, b, c, d], 0.005, 0.003),
+    M.satinBlack,
+    'SteelGrille_BackingPlate',
+  )
+  const wireMesh = mesh(
+    flip
+      ? slab([a.clone().addScaledVector(N, 0.004), d.clone().addScaledVector(N, 0.004), c.clone().addScaledVector(N, 0.004), b.clone().addScaledVector(N, 0.004)], 0.003, 0.003)
+      : slab([a.clone().addScaledVector(N, 0.004), b.clone().addScaledVector(N, 0.004), c.clone().addScaledVector(N, 0.004), d.clone().addScaledVector(N, 0.004)], 0.003, 0.003),
+    M.meshGrille,
+    'SteelGrille_PerfMesh',
+  )
+  grp.add(meshPlate, wireMesh)
+
+  // 2) Heavy matte-black tubular/channel steel perimeter frame + hex steel mounting bolts!
+  const loop = [a, b, c, d, a].map((p) => {
+    const q = p.clone().addScaledVector(N, 0.006)
+    return [q.x, q.y, q.z] as V3
+  })
+  grp.add(mesh(bentTube(loop, 0.0085, 0.015, 8, 44), M.satinBlack, 'SteelGrille_Frame'))
+
+  const boltGeo = new THREE.CylinderGeometry(0.0048, 0.0048, 0.005, 6)
+  boltGeo.rotateX(Math.PI / 2)
+  const qBolt = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), N)
+  for (const [p0, p1, cnt] of [
+    [a, b, 4],
+    [d, c, 4],
+    [a, d, 2],
+    [b, c, 2],
+  ] as [THREE.Vector3, THREE.Vector3, number][]) {
+    for (let k = 0; k <= cnt; k++) {
+      const t = (k + 0.5) / (cnt + 1)
+      const bp = p0.clone().lerp(p1, t).addScaledVector(N, 0.013)
+      const bm = mesh(boltGeo, M.bolt, 'SteelGrille_Bolt')
+      bm.position.copy(bp)
+      bm.quaternion.copy(qBolt)
+      grp.add(bm)
+    }
+  }
+
+  // 3) 3D Angled Matte-Black Steel Louver Slats + Vertical Welded Security Ribs!
+  const nLouvers = rearWindow ? 6 : 5
+  for (let i = 1; i <= nLouvers; i++) {
+    const v = i / (nLouvers + 1)
+    const pL = a.clone().lerp(d, v).lerp(b.clone().lerp(c, v), 0.03).addScaledVector(N, 0.011)
+    const pR = a.clone().lerp(d, v).lerp(b.clone().lerp(c, v), 0.97).addScaledVector(N, 0.011)
+    const mid = pL.clone().lerp(pR, 0.5).addScaledVector(N, 0.004)
+    const slat = barBetween(pL, pR, 0.022, 0.0055, M.satinBlack)
+    slat.name = 'SteelGrille_LouverSlat'
+    // Slight downward stone-deflecting louver pitch
+    slat.position.copy(mid)
+    grp.add(barBetween(pL, pR, 0.02, 0.005, M.satinBlack))
+    void slat
+  }
+  const nRibs = rearWindow ? 3 : 2
+  for (let j = 1; j <= nRibs; j++) {
+    const u = j / (nRibs + 1)
+    const pBot = a.clone().lerp(b, u).addScaledVector(N, 0.009)
+    const pTop = d.clone().lerp(c, u).addScaledVector(N, 0.009)
+    const rib = cylBetween(pBot, pTop, 0.0055, M.steelPainted, 8)
+    rib.name = 'SteelGrille_VerticalRib'
+    grp.add(rib)
+  }
+
+  return grp
 }
 
 /** Side mirror: streamlined painted/piano-black housing with 100% UNOBSTRUCTED rear-facing (-X) real silvered mirror glass! */

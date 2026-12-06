@@ -168,14 +168,14 @@ function buildTire(s: WheelSpec, M: Mats, flex: TireFlexUniforms) {
   const sideMat = new THREE.MeshPhysicalMaterial({
     map: sideTex,
     color: 0xffffff,
-    roughness: useStencil ? 0.68 : 0.78,
-    roughnessMap: imgTex(rubberR, { repeat: [4, 4], aniso: 8 }),
-    normalMap: imgTex(rubberN, { repeat: [6, 6], aniso: 8 }),
-    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughness: useStencil ? 0.9 : 0.94,
+    roughnessMap: imgTex(rubberR, { repeat: [6, 6], aniso: 8 }),
+    normalMap: imgTex(rubberN, { repeat: [8, 8], aniso: 16 }),
+    normalScale: new THREE.Vector2(1.45, 1.45),
     bumpMap: sideTex,
-    bumpScale: useStencil ? 1.2 : 1.7,
-    clearcoat: 0.14,
-    clearcoatRoughness: 0.5,
+    bumpScale: useStencil ? 2.15 : 2.55,
+    clearcoat: 0,
+    envMapIntensity: 0.42,
     metalness: 0,
   })
   sideMat.name = 'MI_Tire_Sidewall_Lettering'

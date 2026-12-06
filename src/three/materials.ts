@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { brushedTex, fabricTex, filmWrinkleTex, floorMatTex, imgTex, lampOpticsTex, leatherTex, meshTex, microTex, noiseTex, perforatedTex, scuffTex, suedeTex, treadPlateTex } from './tex'
+import { brushedTex, fabricTex, filmWrinkleTex, floorMatTex, glassScratchTex, imgTex, lampOpticsTex, leatherTex, meshTex, microTex, noiseTex, perforatedTex, scuffTex, suedeTex, treadPlateTex } from './tex'
 import carbonC from './assets/carbon_c.jpg'
 import carbonN from './assets/carbon_n.jpg'
 import carbonR from './assets/carbon_r.jpg'
@@ -352,19 +352,23 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
         {
           color: 0x04080c,
           metalness: 0.06,
-          roughness: 0.006,
+          roughness: 0.04,
+          roughnessMap: glassScratchTex(false),
+          bumpMap: glassScratchTex(true),
+          bumpScale: 0.09,
           transparent: true,
           opacity: 0.72,
           envMapIntensity: 1.65,
           clearcoat: 1,
-          clearcoatRoughness: 0,
+          clearcoatRoughness: 0.045,
+          clearcoatRoughnessMap: glassScratchTex(false),
           depthWrite: false,
           ior: 1.53,
           specularIntensity: 1,
         },
         'MI_Glass_Tinted',
       ),
-      'glass-fr-v5',
+      'glass-fr-v6',
       0.36,
       0.58,
     ),
@@ -373,19 +377,23 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
         {
           color: 0x030609,
           metalness: 0.06,
-          roughness: 0.008,
+          roughness: 0.048,
+          roughnessMap: glassScratchTex(false),
+          bumpMap: glassScratchTex(true),
+          bumpScale: 0.1,
           transparent: true,
           opacity: 0.8,
           envMapIntensity: 1.75,
           clearcoat: 1,
-          clearcoatRoughness: 0,
+          clearcoatRoughness: 0.05,
+          clearcoatRoughnessMap: glassScratchTex(false),
           depthWrite: false,
           ior: 1.53,
           specularIntensity: 1,
         },
         'MI_Glass_RearPrivacy',
       ),
-      'glass-fr-v5b',
+      'glass-fr-v6b',
       0.34,
       0.65,
     ),
@@ -446,8 +454,8 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     caliper: phys({ color: opts.caliper, metalness: 0.15, roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.12 }, 'MI_Caliper_Painted'),
     rim:
       finish === 'machined'
-        ? phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.92, roughness: 0.2, clearcoat: 1.0, clearcoatRoughness: 0.05, envMapIntensity: 1.45 }, 'MI_Rim_Alloy_Anodised')
-        : phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.48, roughness: 0.28, clearcoat: 0.95, clearcoatRoughness: 0.08, envMapIntensity: 1.2, bumpMap: micro, bumpScale: 0.18 }, 'MI_Rim_Alloy_Painted'),
+        ? phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.92, roughness: 0.24, roughnessMap: scuffTex([3, 3], 0.85, 'rimm'), bumpMap: scuffTex([4, 4], 0.65, 'rimmb'), bumpScale: 0.14, clearcoat: 0.92, clearcoatRoughness: 0.09, clearcoatRoughnessMap: scuffTex([3, 3], 0.85, 'rimm'), envMapIntensity: 1.4 }, 'MI_Rim_Alloy_Anodised')
+        : phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.48, roughness: 0.34, roughnessMap: scuffTex([3, 3], 0.95, 'rimp'), clearcoat: 0.85, clearcoatRoughness: 0.12, clearcoatRoughnessMap: scuffTex([3, 3], 0.9, 'rimp'), envMapIntensity: 1.15, bumpMap: scuffTex([4, 4], 0.85, 'rimpb'), bumpScale: 0.24 }, 'MI_Rim_Alloy_Painted'),
     // dark satin inner barrel so wheel cavity looks solid and finished
     rimBarrel: std({ color: 0x26292e, metalness: 0.88, roughness: 0.42, map: brush, envMapIntensity: 0.85 }, 'MI_Rim_Barrel_Anodised'),
     lug: std({ color: 0xb9bcc2, metalness: 1, roughness: 0.24, envMapIntensity: 1.2 }, 'MI_Lug_Nut_Steel'),
@@ -490,8 +498,8 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     ledWhite: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xdfeaff, emissiveIntensity: 3.2, roughness: 0.3 }),
     ledRed: new THREE.MeshStandardMaterial({ color: 0xff2010, emissive: 0xff1608, emissiveIntensity: 2.6, roughness: 0.3 }),
     ledAmber: new THREE.MeshStandardMaterial({ color: 0xffa020, emissive: 0xff8a10, emissiveIntensity: 2.0, roughness: 0.3 }),
-    // --- tyres (voluminous vulcanized rubber normal + satin roughness)
-    rubber: std({ color: tireTint, roughness: 0.82, roughnessMap: imgTex(rubberR, { repeat: [14, 3], aniso: 8 }), normalMap: imgTex(rubberN, { repeat: [14, 3], aniso: 16 }), normalScale: new THREE.Vector2(1.65, 1.65), metalness: 0 }, 'MI_Tire_Rubber_Tread'),
+    // --- tyres (raw abraded motorsport vulcanized rubber normal + coarse matte roughness)
+    rubber: std({ color: tireTint, roughness: 0.93, roughnessMap: imgTex(rubberR, { repeat: [16, 4], aniso: 8 }), normalMap: imgTex(rubberN, { repeat: [16, 4], aniso: 16 }), normalScale: new THREE.Vector2(2.35, 2.35), bumpMap: scuffTex([6, 2], 1.1, 'tirerash'), bumpScale: 0.42, metalness: 0, envMapIntensity: 0.4 }, 'MI_Tire_Rubber_Tread'),
     plate: std({ color: 0xffffff, roughness: 0.45, metalness: 0.1 }, 'MI_Plate_Retroreflective'),
     plateFrame: std({ color: 0x131416, roughness: 0.5, metalness: 0.6 }, 'MI_Plate_Frame'),
     strapYellow: std({ color: 0xf2b800, roughness: 0.75 }, 'MI_Tow_Strap'),

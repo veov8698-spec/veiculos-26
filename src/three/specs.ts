@@ -1,8 +1,10 @@
 import type { TireKind } from './tex'
-import type { HeadKind } from './ext'
+import type { HeadKind, TailKind } from './ext'
 import type { Livery } from './livery'
 
 export type WingKind = 'gt' | 'twin' | 'roof' | 'duck' | 'lip' | 'none'
+export type WingMount = 'integrated' | 'swanNeck' | 'carcass'
+export type WindowArmor = 'none' | 'rearQuarterMesh' | 'fullRallyGrille'
 export type ExhaustKind = 'centerDual' | 'wideDual' | 'quad' | 'centerOval' | 'classicTwin'
 export type AeroStyle = 'rally1' | 'shark' | 'groupA'
 
@@ -44,7 +46,11 @@ export interface CarSpec {
   // features
   aeroStyle: AeroStyle
   head: HeadKind
+  tailKind: TailKind
   wing: WingKind
+  wingMount: WingMount
+  windowArmor: WindowArmor
+  rearWordmark?: string
   hoodVents: 'none' | 'louvers' | 'center' | 'nostril'
   intakes: 'small' | 'big'
   roofScoop: boolean
@@ -95,7 +101,10 @@ export interface Dynamics {
 const base = {
   aeroStyle: 'rally1' as AeroStyle,
   head: 'dual' as HeadKind,
+  tailKind: 'cClamp' as TailKind,
   wing: 'none' as WingKind,
+  wingMount: 'swanNeck' as WingMount,
+  windowArmor: 'none' as WindowArmor,
   hoodVents: 'none' as const,
   intakes: 'small' as const,
   roofScoop: false,
@@ -367,19 +376,19 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
 
 /** per-car physical character + printed protective wraps on a few steering wheels */
 const EXTRA: Record<string, Partial<CarSpec> & { dyn: Dynamics }> = {
-  hatch: { wear: 0.6, wheelWrap: 'TORO RALLY · NEW · PROTECTIVE COVER', dyn: { mass: 1190, power: 330, topKmh: 188, drive: 'awd', frontBias: 0.57, cgHeight: 0.5, grip: 1.04, rollGain: 0.032, pitchGain: 0.024, steerLock: 0.56, turbo: 0.35 } },
-  sedan: { dyn: { mass: 1440, power: 390, topKmh: 214, drive: 'rwd', frontBias: 0.53, cgHeight: 0.52, grip: 1.12, rollGain: 0.034, pitchGain: 0.026, steerLock: 0.5, turbo: 0.45 } },
-  coupe: { wheelWrap: 'BENGAL TIGER · FACTORY FILM · DO NOT REMOVE', dyn: { mass: 1310, power: 430, topKmh: 224, drive: 'rwd', frontBias: 0.52, cgHeight: 0.46, grip: 1.1, rollGain: 0.03, pitchGain: 0.022, steerLock: 0.52, turbo: 0.5 } },
-  turbo: { dyn: { mass: 1270, power: 390, topKmh: 205, drive: 'awd', frontBias: 0.56, cgHeight: 0.5, grip: 1.0, rollGain: 0.033, pitchGain: 0.025, steerLock: 0.56, turbo: 0.7 } },
-  classic: { wear: 0.85, wheelWrap: 'GOLD LION · 1995 · PROTECT WRAP', dyn: { mass: 1240, power: 300, topKmh: 178, drive: 'awd', frontBias: 0.59, cgHeight: 0.52, grip: 0.94, rollGain: 0.044, pitchGain: 0.032, steerLock: 0.58, turbo: 0.75 } },
-  wide: { dyn: { mass: 1510, power: 560, topKmh: 232, drive: 'rwd', frontBias: 0.5, cgHeight: 0.43, grip: 1.3, rollGain: 0.024, pitchGain: 0.02, steerLock: 0.46, turbo: 0.55 } },
-  gravel: { wear: 0.95, wheelWrap: 'SCORPION RAID · SEAT & WHEEL PROTECTION', dyn: { mass: 1660, power: 340, topKmh: 170, drive: 'awd', frontBias: 0.55, cgHeight: 0.66, grip: 0.9, rollGain: 0.056, pitchGain: 0.04, steerLock: 0.6, turbo: 0.5 } },
-  asphalt: { wear: 0.4, dyn: { mass: 1260, power: 400, topKmh: 218, drive: 'awd', frontBias: 0.54, cgHeight: 0.44, grip: 1.28, rollGain: 0.022, pitchGain: 0.02, steerLock: 0.48, turbo: 0.4 } },
-  mountain: { wear: 0.9, dyn: { mass: 1860, power: 430, topKmh: 168, drive: 'awd', frontBias: 0.55, cgHeight: 0.74, grip: 0.88, rollGain: 0.064, pitchGain: 0.044, steerLock: 0.56, turbo: 0.6 } },
-  reaper: { wear: 0.7, wheelWrap: 'CRIMSON REAPER · FACTORY FILM', dyn: { mass: 1230, power: 520, topKmh: 226, drive: 'awd', frontBias: 0.54, cgHeight: 0.43, grip: 1.26, rollGain: 0.024, pitchGain: 0.02, steerLock: 0.5, turbo: 0.55 } },
-  viper: { dyn: { mass: 1290, power: 590, topKmh: 238, drive: 'rwd', frontBias: 0.5, cgHeight: 0.42, grip: 1.22, rollGain: 0.026, pitchGain: 0.021, steerLock: 0.5, turbo: 0.6 } },
-  thunder: { dyn: { mass: 1380, power: 540, topKmh: 230, drive: 'awd', frontBias: 0.53, cgHeight: 0.46, grip: 1.24, rollGain: 0.026, pitchGain: 0.022, steerLock: 0.48, turbo: 0.55 } },
-  mamba: { dyn: { mass: 1210, power: 560, topKmh: 234, drive: 'awd', frontBias: 0.53, cgHeight: 0.41, grip: 1.34, rollGain: 0.02, pitchGain: 0.018, steerLock: 0.46, turbo: 0.5 } },
-  proto: { dyn: { mass: 1060, power: 650, topKmh: 236, drive: 'awd', frontBias: 0.44, cgHeight: 0.4, grip: 1.22, rollGain: 0.02, pitchGain: 0.018, steerLock: 0.5, turbo: 0.6 } },
+  hatch: { tailKind: 'cClamp', wingMount: 'integrated', windowArmor: 'none', rearWordmark: 'T O R O  W R C', wear: 0.6, wheelWrap: 'TORO RALLY · NEW · PROTECTIVE COVER', dyn: { mass: 1190, power: 330, topKmh: 188, drive: 'awd', frontBias: 0.57, cgHeight: 0.5, grip: 1.04, rollGain: 0.032, pitchGain: 0.024, steerLock: 0.56, turbo: 0.35 } },
+  sedan: { tailKind: 'quadRing', wingMount: 'swanNeck', windowArmor: 'none', rearWordmark: 'A P E X  C O R S E', dyn: { mass: 1440, power: 390, topKmh: 214, drive: 'rwd', frontBias: 0.53, cgHeight: 0.52, grip: 1.12, rollGain: 0.034, pitchGain: 0.026, steerLock: 0.5, turbo: 0.45 } },
+  coupe: { tailKind: 'quadRing', wingMount: 'carcass', windowArmor: 'none', wheelWrap: 'BENGAL TIGER · FACTORY FILM · DO NOT REMOVE', dyn: { mass: 1310, power: 430, topKmh: 224, drive: 'rwd', frontBias: 0.52, cgHeight: 0.46, grip: 1.1, rollGain: 0.03, pitchGain: 0.022, steerLock: 0.52, turbo: 0.5 } },
+  turbo: { tailKind: 'arrowMatrix', wingMount: 'integrated', windowArmor: 'none', rearWordmark: 'W O L F  R S', dyn: { mass: 1270, power: 390, topKmh: 205, drive: 'awd', frontBias: 0.56, cgHeight: 0.5, grip: 1.0, rollGain: 0.033, pitchGain: 0.025, steerLock: 0.56, turbo: 0.7 } },
+  classic: { tailKind: 'quadRing', wingMount: 'carcass', windowArmor: 'none', wear: 0.85, wheelWrap: 'GOLD LION · 1995 · PROTECT WRAP', dyn: { mass: 1240, power: 300, topKmh: 178, drive: 'awd', frontBias: 0.59, cgHeight: 0.52, grip: 0.94, rollGain: 0.044, pitchGain: 0.032, steerLock: 0.58, turbo: 0.75 } },
+  wide: { tailKind: 'lightBlade', wingMount: 'swanNeck', windowArmor: 'rearQuarterMesh', rearWordmark: 'V E N O M', dyn: { mass: 1510, power: 560, topKmh: 232, drive: 'rwd', frontBias: 0.5, cgHeight: 0.43, grip: 1.3, rollGain: 0.024, pitchGain: 0.02, steerLock: 0.46, turbo: 0.55 } },
+  gravel: { tailKind: 'arrowMatrix', wingMount: 'integrated', windowArmor: 'rearQuarterMesh', rearWordmark: 'S C O R P I O N', wear: 0.95, wheelWrap: 'SCORPION RAID · SEAT & WHEEL PROTECTION', dyn: { mass: 1660, power: 340, topKmh: 170, drive: 'awd', frontBias: 0.55, cgHeight: 0.66, grip: 0.9, rollGain: 0.056, pitchGain: 0.04, steerLock: 0.6, turbo: 0.5 } },
+  asphalt: { tailKind: 'cClamp', wingMount: 'swanNeck', windowArmor: 'none', rearWordmark: 'S H A R K  G T', wear: 0.4, dyn: { mass: 1260, power: 400, topKmh: 218, drive: 'awd', frontBias: 0.54, cgHeight: 0.44, grip: 1.28, rollGain: 0.022, pitchGain: 0.02, steerLock: 0.48, turbo: 0.4 } },
+  mountain: { tailKind: 'verticalFang', wingMount: 'carcass', windowArmor: 'fullRallyGrille', rearWordmark: 'A L P I N E  4 X 4', wear: 0.9, dyn: { mass: 1860, power: 430, topKmh: 168, drive: 'awd', frontBias: 0.55, cgHeight: 0.74, grip: 0.88, rollGain: 0.064, pitchGain: 0.044, steerLock: 0.56, turbo: 0.6 } },
+  reaper: { tailKind: 'verticalFang', wingMount: 'integrated', windowArmor: 'rearQuarterMesh', rearWordmark: 'R E A P E R  R 1', wear: 0.7, wheelWrap: 'CRIMSON REAPER · FACTORY FILM', dyn: { mass: 1230, power: 520, topKmh: 226, drive: 'awd', frontBias: 0.54, cgHeight: 0.43, grip: 1.26, rollGain: 0.024, pitchGain: 0.02, steerLock: 0.5, turbo: 0.55 } },
+  viper: { tailKind: 'lightBlade', wingMount: 'swanNeck', windowArmor: 'none', dyn: { mass: 1290, power: 590, topKmh: 238, drive: 'rwd', frontBias: 0.5, cgHeight: 0.42, grip: 1.22, rollGain: 0.026, pitchGain: 0.021, steerLock: 0.5, turbo: 0.6 } },
+  thunder: { tailKind: 'arrowMatrix', wingMount: 'swanNeck', windowArmor: 'none', rearWordmark: 'T H U N D E R', dyn: { mass: 1380, power: 540, topKmh: 230, drive: 'awd', frontBias: 0.53, cgHeight: 0.46, grip: 1.24, rollGain: 0.026, pitchGain: 0.022, steerLock: 0.48, turbo: 0.55 } },
+  mamba: { tailKind: 'cClamp', wingMount: 'integrated', windowArmor: 'rearQuarterMesh', rearWordmark: 'M A M B A  R S', dyn: { mass: 1210, power: 560, topKmh: 234, drive: 'awd', frontBias: 0.53, cgHeight: 0.41, grip: 1.34, rollGain: 0.02, pitchGain: 0.018, steerLock: 0.46, turbo: 0.5 } },
+  proto: { tailKind: 'lightBlade', wingMount: 'swanNeck', windowArmor: 'fullRallyGrille', rearWordmark: 'N E X O R A  0 0', dyn: { mass: 1060, power: 650, topKmh: 236, drive: 'awd', frontBias: 0.44, cgHeight: 0.4, grip: 1.22, rollGain: 0.02, pitchGain: 0.018, steerLock: 0.5, turbo: 0.6 } },
 }
 export const SPECS: CarSpec[] = RAW.map((sp) => ({ ...sp, ...EXTRA[sp.id] }) as CarSpec)

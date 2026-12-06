@@ -466,6 +466,38 @@ export function sidewallTex(kind: TireKind, band: string, size: string, ratio: n
       ctx.fillStyle = band
       arcText(ctx, size, cx, cx, R * (rIn + rSpan * 0.52), 0, false)
       arcText(ctx, 'FIA · WRC', cx, cx, R * (rIn + rSpan * 0.52), Math.PI, false)
+
+      // Authentic stage-used worn/distressed stencil pass: gravel chips, kerb abrasion & faded rubber edges!
+      const wearAmt = Math.max(0.32, Math.min(1, wear))
+      for (let i = 0; i < Math.round(240 * wearAmt); i++) {
+        const a = rnd() * Math.PI * 2
+        const rr = R * (rIn + rSpan * (0.16 + rnd() * 0.76))
+        const sx = cx + Math.cos(a) * rr
+        const sy = cx + Math.sin(a) * rr
+        const ang = a + (rnd() - 0.5) * 1.35
+        const len = 8 + rnd() * 34
+        ctx.strokeStyle = `rgba(22,24,27,${0.32 + rnd() * 0.55})`
+        ctx.lineWidth = 1.4 + rnd() * 3.6
+        ctx.beginPath()
+        ctx.moveTo(sx, sy)
+        ctx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len)
+        ctx.stroke()
+      }
+      // Subtle kerb-rash patches where stencil paint rubbed slightly thinner into the rubber grain
+      for (let i = 0; i < Math.round(38 * wearAmt); i++) {
+        const a = rnd() * Math.PI * 2
+        const rr = R * (rIn + rSpan * (0.25 + rnd() * 0.6))
+        const px = cx + Math.cos(a) * rr
+        const py = cx + Math.sin(a) * rr
+        const pr = 14 + rnd() * 32
+        const wg = ctx.createRadialGradient(px, py, 2, px, py, pr)
+        wg.addColorStop(0, `rgba(24,26,29,${0.36 + rnd() * 0.32})`)
+        wg.addColorStop(1, 'rgba(24,26,29,0)')
+        ctx.fillStyle = wg
+        ctx.beginPath()
+        ctx.arc(px, py, pr, 0, Math.PI * 2)
+        ctx.fill()
+      }
     } else {
       // Classic / Off-Road clean black rubber: subtle embossed dark-vulcanized lettering only (no bright paint stencil)
       const embFontPx = Math.round(Math.min(R * 0.072, R * rSpan * 0.34))
@@ -478,23 +510,40 @@ export function sidewallTex(kind: TireKind, band: string, size: string, ratio: n
       arcText(ctx, 'RADIAL  REINFORCED  ·  OFF-ROAD  SPEC', cx, cx, R * (rIn + rSpan * 0.28), 0, false)
     }
 
-    // Scuffs and subtle stage dust
-    for (let i = 0; i < 45 * wear; i++) {
-      ctx.strokeStyle = `rgba(145,142,135,${0.03 + rnd() * 0.06})`
-      ctx.lineWidth = 1 + rnd() * 2
+    // Subtle radial vulcanization mould seam lines & vent sprue pips (realistic rubber manufacturing imperfections)
+    for (let m = 0; m < 8; m++) {
+      const ma = (m / 8) * Math.PI * 2 + 0.19
+      ctx.strokeStyle = 'rgba(8,9,11,0.42)'
+      ctx.lineWidth = 1.8
+      ctx.beginPath()
+      ctx.moveTo(cx + Math.cos(ma) * R * (rIn + 0.02), cx + Math.sin(ma) * R * (rIn + 0.02))
+      ctx.lineTo(cx + Math.cos(ma) * R * rOut, cx + Math.sin(ma) * R * rOut)
+      ctx.stroke()
+      const pipR = R * (rOut - 0.022)
+      ctx.fillStyle = 'rgba(42,45,50,0.65)'
+      ctx.beginPath()
+      ctx.arc(cx + Math.cos(ma + 0.04) * pipR, cx + Math.sin(ma + 0.04) * pipR, 2.6, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // Scuffs, gravel rash arcs and subtle stage rubber dust
+    const scuffCount = Math.round(75 * Math.max(0.35, wear))
+    for (let i = 0; i < scuffCount; i++) {
+      ctx.strokeStyle = i % 3 === 0 ? `rgba(10,11,13,${0.18 + rnd() * 0.26})` : `rgba(128,124,116,${0.04 + rnd() * 0.08})`
+      ctx.lineWidth = 1.2 + rnd() * 3.2
       const a = rnd() * Math.PI * 2
       const r = R * (rIn + 0.03 + rnd() * (rSpan - 0.04))
       ctx.beginPath()
-      ctx.arc(cx, cx, r, a, a + rnd() * 0.22)
+      ctx.arc(cx, cx, r, a, a + rnd() * 0.28)
       ctx.stroke()
     }
     return toTex(c, { aniso: 16 })
   })
 }
 
-/** Polar transparent decal texture for lateral rim-flange motorsport lettering (OZ / Speedline WRC style) */
+/** Polar transparent decal texture for lateral rim-flange motorsport lettering (OZ / Speedline WRC style) with subtle stone-chip wear */
 export function rimLipTex(accent: string, lightText: boolean) {
-  return memo(`rimLip:${accent}:${lightText ? 1 : 0}`, () => {
+  return memo(`rimLip:${accent}:${lightText ? 1 : 0}:v2`, () => {
     const S = 1024
     const c = canvas(S, S)
     const ctx = c.getContext('2d')!
@@ -502,7 +551,7 @@ export function rimLipTex(accent: string, lightText: boolean) {
     const R = S / 2
     ctx.clearRect(0, 0, S, S)
 
-    const txtCol = lightText ? '#f6f8fc' : '#101216'
+    const txtCol = lightText ? '#eef1f6' : '#12151a'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
 
@@ -519,7 +568,75 @@ export function rimLipTex(accent: string, lightText: boolean) {
     arcText(ctx, '///  FIA', cx, cx, rText, 0, false)
     arcText(ctx, 'WRC  ///', cx, cx, rText, Math.PI, false)
 
+    // Subtle stone-chip & kerb-nick wear erasing tiny flecks out of the rim flange lettering!
+    ctx.save()
+    ctx.globalCompositeOperation = 'destination-out'
+    for (let i = 0; i < 95; i++) {
+      const a = rnd() * Math.PI * 2
+      const rr = rText + (rnd() - 0.5) * R * 0.08
+      const px = cx + Math.cos(a) * rr
+      const py = cx + Math.sin(a) * rr
+      ctx.strokeStyle = `rgba(0,0,0,${0.35 + rnd() * 0.5})`
+      ctx.lineWidth = 1.2 + rnd() * 2.4
+      ctx.beginPath()
+      ctx.moveTo(px, py)
+      ctx.lineTo(px + (rnd() - 0.5) * 14, py + (rnd() - 0.5) * 14)
+      ctx.stroke()
+    }
+    ctx.restore()
+
     return toTex(c, { aniso: 16 })
+  })
+}
+
+/** Ultra-subtle realistic polycarbonate / rally glass micro-scratches, wiper-arc haze & vertical slider scuffs */
+export function glassScratchTex(asBump = false) {
+  return memo(`glassScratch:${asBump ? 'b' : 'r'}:v1`, () => {
+    const S = 1024
+    const c = canvas(S, S)
+    const g = c.getContext('2d')!
+    // Base: near-zero roughness (dark #060606) for roughnessMap, neutral #808080 for bump
+    g.fillStyle = asBump ? '#808080' : '#050506'
+    g.fillRect(0, 0, S, S)
+
+    // 1) Faint curved wiper-blade micro-streaks
+    for (let i = 0; i < 28; i++) {
+      const rad = S * (0.42 + rnd() * 0.52)
+      g.strokeStyle = asBump ? `rgba(205,205,205,${0.06 + rnd() * 0.08})` : `rgba(95,102,112,${0.05 + rnd() * 0.08})`
+      g.lineWidth = 0.7 + rnd() * 1.1
+      g.beginPath()
+      g.arc(S * 0.5, S * 1.08, rad, -Math.PI * 0.82, -Math.PI * 0.18)
+      g.stroke()
+    }
+
+    // 2) Subtle vertical Lexan window-seal / dust-scraper hairline tracks
+    for (let i = 0; i < 55; i++) {
+      const x = rnd() * S
+      const y0 = rnd() * S * 0.7
+      const len = 40 + rnd() * 220
+      g.strokeStyle = asBump ? `rgba(215,215,215,${0.08 + rnd() * 0.12})` : `rgba(120,128,138,${0.06 + rnd() * 0.11})`
+      g.lineWidth = 0.6 + rnd() * 0.9
+      g.beginPath()
+      g.moveTo(x, y0)
+      g.lineTo(x + (rnd() - 0.5) * 5, y0 + len)
+      g.stroke()
+    }
+
+    // 3) Sparse random hairline stage-grit micro-scratches catching grazing light
+    for (let i = 0; i < 110; i++) {
+      const x = rnd() * S
+      const y = rnd() * S
+      const a = (rnd() - 0.5) * Math.PI
+      const len = 12 + rnd() * 54
+      g.strokeStyle = asBump ? `rgba(230,230,230,${0.09 + rnd() * 0.14})` : `rgba(145,152,164,${0.07 + rnd() * 0.13})`
+      g.lineWidth = 0.5 + rnd() * 0.85
+      g.beginPath()
+      g.moveTo(x, y)
+      g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len)
+      g.stroke()
+    }
+
+    return toTex(c, { srgb: false, repeat: [2, 1], aniso: 8 })
   })
 }
 
@@ -860,18 +977,20 @@ export function screenTex(kind: 'cluster' | 'center' | 'telemetry' | 'switch') {
   })
 }
 
-/** Backlit FIA WRC CAN-bus membrane keypad texture for the angled center carbon console */
-export function keypadTex() {
-  return memo('wrc_keypad_v1', () => {
+/** Backlit FIA WRC CAN-bus membrane keypad texture (emissiveOnly = true produces #000000 background so rubber face stays jet-black!) */
+export function keypadTex(emissiveOnly = false) {
+  return memo(`wrc_keypad_v2:${emissiveOnly ? 'e' : 'd'}`, () => {
     const w = 768,
       h = 512
     const c = canvas(w, h)
     const ctx = c.getContext('2d')!
-    ctx.fillStyle = '#07090d'
+    ctx.fillStyle = emissiveOnly ? '#000000' : '#06080b'
     ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = '#1e2836'
-    ctx.lineWidth = 4
-    ctx.strokeRect(8, 8, w - 16, h - 16)
+    if (!emissiveOnly) {
+      ctx.strokeStyle = '#18202c'
+      ctx.lineWidth = 4
+      ctx.strokeRect(8, 8, w - 16, h - 16)
+    }
 
     const keys = [
       ['START', 'ENGINE', '#00e5a3', true],
@@ -903,17 +1022,19 @@ export function keypadTex() {
       const bw = cellW - 16
       const bh = cellH - 16
 
-      ctx.fillStyle = active ? '#101824' : '#0b0f16'
-      ctx.fillRect(x, y, bw, bh)
-      ctx.strokeStyle = active ? col : '#263345'
+      if (!emissiveOnly) {
+        ctx.fillStyle = active ? '#0b1119' : '#080b10'
+        ctx.fillRect(x, y, bw, bh)
+      }
+      ctx.strokeStyle = active ? col : emissiveOnly ? '#142030' : '#243040'
       ctx.lineWidth = active ? 3.5 : 2
       ctx.strokeRect(x, y, bw, bh)
 
       // Top LED status pill
-      ctx.fillStyle = active ? col : '#1c2532'
+      ctx.fillStyle = active ? col : emissiveOnly ? '#081018' : '#1b2430'
       ctx.fillRect(x + bw / 2 - 22, y + 12, 44, 7)
 
-      ctx.fillStyle = active ? '#ffffff' : '#b8c7d9'
+      ctx.fillStyle = active ? '#ffffff' : emissiveOnly ? '#6e8299' : '#b8c7d9'
       ctx.font = '900 28px "Arial Black", Arial, sans-serif'
       ctx.textAlign = 'center'
       ctx.fillText(top, x + bw / 2, y + 66)
