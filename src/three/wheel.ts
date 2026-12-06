@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Mats } from './materials'
-import { sidewallTex, imgTex, type TireKind } from './tex'
+import { sidewallTex, rimLipTex, imgTex, type TireKind } from './tex'
 import rubberR from './assets/rubber_r.jpg'
 import rubberN from './assets/rubber_n.jpg'
 import { cylBetween } from './geo'
@@ -17,6 +17,8 @@ export interface WheelSpec {
   sizeText: string
   discR: number
   wear: number
+  stencil?: boolean
+  rimColor?: number
 }
 
 /** Bulging toroidal sidewall shell with outward-facing winding & readable non-mirrored polar UVs */
@@ -49,8 +51,9 @@ function sidewallGeo(rIn: number, rOut: number, zBead: number, zShoulder: number
       const b = a + 1
       const c = a + S + 1
       const d = c + 1
-      if (side > 0) idx.push(a, b, d, a, d, c)
-      else idx.push(a, d, b, a, c, d)
+      // Outward normal: radial (+k) x angular (+s) = +Z, so (a, c, d) & (a, d, b) face +Z!
+      if (side > 0) idx.push(a, d, b, a, c, d)
+      else idx.push(a, b, d, a, d, c)
     }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
@@ -102,18 +105,19 @@ function buildTire(s: WheelSpec, M: Mats) {
   rubber.side = THREE.DoubleSide
   if (s.kind === 'gravel' || s.kind === 'mud') rubber.color.setHex(0x1b1917)
 
-  const sideTex = sidewallTex(s.kind, s.band, s.sizeText, s.rimR / R, s.wear)
+  const useStencil = s.stencil !== false
+  const sideTex = sidewallTex(s.kind, s.band, s.sizeText, s.rimR / R, s.wear, useStencil)
   const sideMat = new THREE.MeshPhysicalMaterial({
     map: sideTex,
     color: 0xffffff,
-    roughness: 0.76,
+    roughness: useStencil ? 0.68 : 0.78,
     roughnessMap: imgTex(rubberR, { repeat: [4, 4], aniso: 8 }),
     normalMap: imgTex(rubberN, { repeat: [6, 6], aniso: 8 }),
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.5, 0.5),
     bumpMap: sideTex,
-    bumpScale: 1.6,
-    clearcoat: 0.12,
-    clearcoatRoughness: 0.55,
+    bumpScale: useStencil ? 1.2 : 1.7,
+    clearcoat: 0.14,
+    clearcoatRoughness: 0.5,
     metalness: 0,
   })
   sideMat.name = 'MI_Tire_Sidewall_Lettering'
@@ -134,9 +138,9 @@ function buildTire(s: WheelSpec, M: Mats) {
   const blockH = s.kind === 'mud' ? 0.026 : s.kind === 'snow' ? 0.015 : 0.02
   const floor = s.kind === 'asphalt' ? R : R - blockH
   const pts: THREE.Vector2[] = []
-  // Seal inner bead to outer bead internally so tire is 100% solid manifold
-  pts.push(new THREE.Vector2(rBead - 0.004, -(rimHw - 0.004)))
-  pts.push(new THREE.Vector2(rShoulder - 0.002, -zShoulder))
+  // Seal inner bead to outer bead internally (inset 3mm in Z behind sidewallGeo so sidewall lettering never Z-fights)
+  pts.push(new THREE.Vector2(rBead - 0.005, -(rimHw - 0.007)))
+  pts.push(new THREE.Vector2(rShoulder - 0.004, -(zShoulder - 0.004)))
   pts.push(new THREE.Vector2(R - (s.kind === 'asphalt' ? 0.011 : blockH + 0.005), -hw * 0.79))
   pts.push(new THREE.Vector2(floor, -hw * 0.72))
 
@@ -162,8 +166,8 @@ function buildTire(s: WheelSpec, M: Mats) {
 
   pts.push(new THREE.Vector2(floor, hw * 0.72))
   pts.push(new THREE.Vector2(R - (s.kind === 'asphalt' ? 0.011 : blockH + 0.005), hw * 0.79))
-  pts.push(new THREE.Vector2(rShoulder - 0.002, zShoulder))
-  pts.push(new THREE.Vector2(rBead - 0.004, rimHw - 0.004))
+  pts.push(new THREE.Vector2(rShoulder - 0.004, zShoulder - 0.004))
+  pts.push(new THREE.Vector2(rBead - 0.005, rimHw - 0.007))
   // Close inner cavity along rim drop-center so light never leaks through
   pts.push(new THREE.Vector2(rBead - 0.01, rimHw - 0.012))
   pts.push(new THREE.Vector2(rBead - 0.01, -(rimHw - 0.012)))
@@ -327,9 +331,62 @@ function buildRim(s: WheelSpec, M: Mats) {
 
   const pinMat = new THREE.MeshStandardMaterial({ color: s.band, roughness: 0.3, metalness: 0.4 })
   pinMat.name = 'MI_Rim_AccentStripe'
-  const pinRing = new THREE.Mesh(new THREE.TorusGeometry(rr + 0.006, 0.0022, 8, 96), pinMat)
-  pinRing.position.z = hw - 0.002
+  const pinRing = new THREE.Mesh(new THREE.TorusGeometry(rr + 0.0075, 0.0022, 8, 96), pinMat)
+  pinRing.position.z = hw - 0.001
   g.add(pinRing)
+
+  // Motorsport lateral rim-flange stencil lettering (OZ / Speedline WRC style) on selected competition cars
+  if (s.stencil !== false) {
+    const S_SEG = 96
+    const lPos: number[] = []
+    const lUv: number[] = []
+    const lIdx: number[] = []
+    const r0 = rr - 0.026,
+      z0 = hw - 0.0225
+    const r1 = rr - 0.006,
+      z1 = hw - 0.014
+    for (let k = 0; k <= 1; k++) {
+      const rk = k === 0 ? r0 : r1
+      const zk = k === 0 ? z0 : z1
+      const rUv = k === 0 ? 0.81 : 0.99
+      for (let i = 0; i <= S_SEG; i++) {
+        const a = (i / S_SEG) * Math.PI * 2
+        lPos.push(rk * Math.cos(a), rk * Math.sin(a), zk)
+        lUv.push(0.5 + 0.5 * rUv * Math.cos(a), 0.5 + 0.5 * rUv * Math.sin(a))
+      }
+    }
+    for (let i = 0; i < S_SEG; i++) {
+      const a = i,
+        b = i + 1,
+        c = i + S_SEG + 1,
+        d = c + 1
+      lIdx.push(a, d, b, a, c, d)
+    }
+    const lipDecGeo = new THREE.BufferGeometry()
+    lipDecGeo.setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3))
+    lipDecGeo.setAttribute('uv', new THREE.Float32BufferAttribute(lUv, 2))
+    lipDecGeo.setIndex(lIdx)
+    lipDecGeo.computeVertexNormals()
+    const cRim = new THREE.Color(s.rimColor ?? 0xc8cdd6)
+    const hsl = { h: 0, s: 0, l: 0 }
+    cRim.getHSL(hsl)
+    // Outer lip is brushed aluminium (light), unless wheel is dark painted aero
+    const lipDecMat = new THREE.MeshStandardMaterial({
+      map: rimLipTex(s.band, hsl.l < 0.25),
+      transparent: true,
+      alphaTest: 0.08,
+      roughness: 0.28,
+      metalness: 0.1,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+    lipDecMat.name = 'MI_Rim_LipLettering'
+    const lipDec = new THREE.Mesh(lipDecGeo, lipDecMat)
+    lipDec.name = 'Rim_LipLettering'
+    lipDec.castShadow = false
+    g.add(lipDec)
+  }
 
   const faceMat = M.rim.clone()
   faceMat.name = M.rim.name
@@ -473,8 +530,8 @@ function buildRim(s: WheelSpec, M: Mats) {
     g.add(wash)
   }
 
-  // Center-lock style premium carbon + anodized center cap
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.036, 0.016, 36), M.carbonGloss)
+  // Center-lock style premium piano-gloss black + anodized center cap
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.036, 0.016, 36), M.glossBlack)
   cap.rotation.x = Math.PI / 2
   cap.position.z = zFace + 0.018
   cap.name = 'CenterCap'

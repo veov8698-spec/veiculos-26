@@ -415,13 +415,14 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
     b.position.set(c.xBulk + 0.06 + (i % 7) * ((x0 - c.xBulk - 0.12) / 6), flo + 0.009, i < 14 ? -c.hw + 0.05 : c.hw - 0.05)
     root.add(b)
   }
-  // rear bulkhead (aluminium with stiffening ribs)
-  const bulk = mesh(new THREE.BoxGeometry(0.012, c.roofY - flo - 0.1, c.hw * 2 - 0.04), M.interiorMetal, 'Bulkhead_Rear')
-  bulk.position.set(c.xBulk + 0.02, flo + (c.roofY - flo - 0.1) / 2, 0)
+  // Low waist-height rear firewall (leaves upper cabin & rear glass 100% open and see-through, NO dark block!)
+  const bulkH = Math.max(0.24, (c.beltY - flo) * 0.5)
+  const bulk = mesh(new THREE.BoxGeometry(0.014, bulkH, c.hw * 2 - 0.06), M.carbonDash, 'Bulkhead_Rear_Low')
+  bulk.position.set(c.xBulk + 0.02, flo + bulkH / 2, 0)
   root.add(bulk)
   for (let i = -3; i <= 3; i++) {
-    const rib = mesh(new THREE.BoxGeometry(0.014, c.roofY - flo - 0.2, 0.012), M.aluminiumDark, 'Bulkhead_Rib')
-    rib.position.set(c.xBulk + 0.03, flo + (c.roofY - flo - 0.1) / 2, i * 0.2)
+    const rib = mesh(new THREE.BoxGeometry(0.016, bulkH - 0.04, 0.012), M.aluminiumDark, 'Bulkhead_Rib')
+    rib.position.set(c.xBulk + 0.03, flo + bulkH / 2, i * 0.19)
     root.add(rib)
   }
 
@@ -839,6 +840,13 @@ export function buildCage(M: Mats, c: Cabin): THREE.Group {
   tube([[xh + 0.02, c.roofY - 0.35, -Ws], [xh + 0.02, c.roofY - 0.35, Ws]], 0.1)
   // dash hoop
   tube([[aBaseX - 0.02, c.beltY - 0.02, -Ws + 0.02], [aBaseX - 0.02, c.beltY - 0.02, Ws - 0.02]], 0.1)
+  // Rear X-brace between rear stays + anodized rear strut-tower bar (visible through clear rear glass!)
+  const rxBack = c.xBulk + 0.08
+  tube([[xh, roof, -Wr], [rxBack, flo + 0.08, Ws - 0.1]], 0.05)
+  tube([[xh, roof, Wr], [rxBack, flo + 0.08, -(Ws - 0.1)]], 0.05)
+  const rearBrace = cylBetween(new THREE.Vector3(rxBack, flo + 0.22, -(Ws - 0.08)), new THREE.Vector3(rxBack, flo + 0.22, Ws - 0.08), 0.016, M.aluminium, 14)
+  rearBrace.name = 'Rear_StrutBrace'
+  g.add(rearBrace)
   // roof diagonal
   tube([[roofF, roof, -Wr], [xh, roof, Wr]], 0.1)
   return g

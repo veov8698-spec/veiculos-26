@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { brushedTex, fabricTex, floorMatTex, imgTex, meshTex, microTex, noiseTex, suedeTex, treadPlateTex } from './tex'
+import { brushedTex, fabricTex, floorMatTex, imgTex, lampOpticsTex, meshTex, microTex, noiseTex, suedeTex, treadPlateTex } from './tex'
 import carbonC from './assets/carbon_c.jpg'
 import carbonN from './assets/carbon_n.jpg'
 import carbonR from './assets/carbon_r.jpg'
@@ -60,12 +60,12 @@ export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, 
   // under a smooth clear coat. Orange-peel lives in the clear-coat normal, not in the base.
   const m = new THREE.MeshPhysicalMaterial({
     color: baseColor,
-    metalness: 0.0,
-    roughness: 0.42,
+    metalness: 0.06,
+    roughness: 0.34,
     clearcoat: 1,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.1,
-    specularIntensity: 0.95,
+    clearcoatRoughness: 0.022,
+    envMapIntensity: 1.55,
+    specularIntensity: 1.0,
   })
   m.name = 'MI_AutomotivePaint_Clearcoat'
   m.onBeforeCompile = (sh) => {
@@ -230,17 +230,95 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
   const tireTint = opts.tire === 'gravel' || opts.tire === 'mud' ? 0x1d1a17 : 0x121212
   const M = {
     paint,
-    // --- exterior trim
-    carbonGloss: phys({ ...carbonSet(9), color: 0xffffff, metalness: 0.1, roughness: 0.9, normalScale: new THREE.Vector2(0.8, 0.8), clearcoat: 1, clearcoatRoughness: 0.035 }, 'MI_CarbonFiber_Twill_Gloss'),
-    carbonDash: phys({ ...carbonSet(7), color: 0xd0d0d4, metalness: 0.08, roughness: 1.0, normalScale: new THREE.Vector2(0.7, 0.7), clearcoat: 0.55, clearcoatRoughness: 0.2, envMapIntensity: 0.55 }, 'MI_CarbonFiber_Dash'),
+    // --- exterior trim: sleek piano-gloss black & satin motorsport black for trims/bezels, fine-weave carbon ONLY for aero blades!
+    glossBlack: phys({ color: 0x0a0b0e, metalness: 0.12, roughness: 0.1, clearcoat: 1.0, clearcoatRoughness: 0.025, envMapIntensity: 1.75 }, 'MI_Trim_PianoGlossBlack'),
+    satinBlack: std({ ...polymerSet(18), color: 0x131519, roughness: 0.46, normalScale: new THREE.Vector2(0.35, 0.35), metalness: 0.06, envMapIntensity: 0.9 }, 'MI_Trim_SatinBlack'),
+    carbonGloss: phys({ ...carbonSet(26), color: 0x8c9098, metalness: 0.12, roughness: 0.42, normalScale: new THREE.Vector2(0.45, 0.45), clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.35 }, 'MI_CarbonFiber_FineWeave'),
+    carbonDash: std({ ...polymerSet(16), color: 0x15171b, metalness: 0.05, roughness: 0.62, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 0.65 }, 'MI_Interior_SoftTouchBlack'),
     plasticTrim: std({ ...polymerSet(14), color: 0x1a1b1c, roughness: 1.0, normalScale: new THREE.Vector2(0.9, 0.9), metalness: 0 }, 'MI_Plastic_Textured_Black'),
     plasticGrey: std({ ...polymerSet(10), color: 0x484a4e, roughness: 0.95, normalScale: new THREE.Vector2(0.6, 0.6) }, 'MI_Plastic_Grey'),
     rubberSeal: std({ ...polymerSet(8), color: 0x0c0c0c, roughness: 1.0, normalScale: new THREE.Vector2(0.7, 0.7) }, 'MI_Rubber_Seal'),
-    glass: glassFresnel(phys({ color: 0x0f171b, metalness: 0, roughness: 0.015, transparent: true, opacity: 0.27, envMapIntensity: 1.5, clearcoat: 1, clearcoatRoughness: 0, depthWrite: false, ior: 1.52, specularIntensity: 1 }, 'MI_Glass_Tinted'), 'glass-fr-v1', 0.55),
-    glassRear: glassFresnel(phys({ color: 0x06090b, metalness: 0, roughness: 0.015, transparent: true, opacity: 0.5, envMapIntensity: 1.5, clearcoat: 1, clearcoatRoughness: 0, depthWrite: false, ior: 1.52 }, 'MI_Glass_RearPrivacy'), 'glass-fr-v1b', 0.4),
-    mirror: phys({ color: 0xf4f8ff, metalness: 1, roughness: 0.008, envMapIntensity: 2.2, clearcoat: 1, clearcoatRoughness: 0, side: THREE.DoubleSide }, 'MI_Mirror_SilveredGlass'),
-    lensClear: phys({ color: 0xf2f6ff, metalness: 0, roughness: 0.005, transparent: true, opacity: 0.18, envMapIntensity: 2.0, clearcoat: 1, clearcoatRoughness: 0, depthWrite: false, ior: 1.49 }, 'MI_Lens_Headlight_Polycarbonate'),
-    lensRed: phys({ color: 0x8a0509, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.62, envMapIntensity: 1.6, clearcoat: 1, depthWrite: false }, 'MI_Lens_Tail_Red'),
+    glass: glassFresnel(
+      phys(
+        {
+          color: 0x162832,
+          metalness: 0.05,
+          roughness: 0.006,
+          transparent: true,
+          opacity: 0.19,
+          envMapIntensity: 2.85,
+          clearcoat: 1,
+          clearcoatRoughness: 0,
+          depthWrite: false,
+          ior: 1.52,
+          specularIntensity: 1,
+        },
+        'MI_Glass_Tinted',
+      ),
+      'glass-fr-v2',
+      0.68,
+    ),
+    glassRear: glassFresnel(
+      phys(
+        {
+          color: 0x12222b,
+          metalness: 0.06,
+          roughness: 0.008,
+          transparent: true,
+          opacity: 0.25,
+          envMapIntensity: 2.9,
+          clearcoat: 1,
+          clearcoatRoughness: 0,
+          depthWrite: false,
+          ior: 1.52,
+          specularIntensity: 1,
+        },
+        'MI_Glass_RearPrivacy',
+      ),
+      'glass-fr-v2b',
+      0.65,
+    ),
+    mirror: phys({ color: 0xf8fbff, metalness: 1, roughness: 0.004, envMapIntensity: 2.8, clearcoat: 1, clearcoatRoughness: 0, side: THREE.DoubleSide }, 'MI_Mirror_SilveredGlass'),
+    lensClear: phys(
+      {
+        color: 0xf4f8ff,
+        metalness: 0,
+        roughness: 0.025,
+        transmission: 0.82,
+        thickness: 0.045,
+        ior: 1.54,
+        transparent: true,
+        opacity: 0.96,
+        normalMap: lampOpticsTex([2, 1]),
+        normalScale: new THREE.Vector2(0.38, 0.38),
+        envMapIntensity: 2.8,
+        clearcoat: 1,
+        clearcoatRoughness: 0.01,
+        depthWrite: false,
+      },
+      'MI_Lens_Headlight_Polycarbonate',
+    ),
+    lensRed: phys(
+      {
+        color: 0xc40812,
+        attenuationColor: new THREE.Color(0x880008),
+        attenuationDistance: 0.04,
+        metalness: 0,
+        roughness: 0.035,
+        transmission: 0.68,
+        thickness: 0.038,
+        ior: 1.53,
+        transparent: true,
+        opacity: 0.92,
+        normalMap: lampOpticsTex([2, 1]),
+        normalScale: new THREE.Vector2(0.34, 0.34),
+        envMapIntensity: 2.6,
+        clearcoat: 1,
+        clearcoatRoughness: 0.015,
+        depthWrite: false,
+      },
+      'MI_Lens_Tail_Red',
+    ),
     lensAmber: phys({ color: 0xd98a10, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.55, envMapIntensity: 1.4, clearcoat: 1, depthWrite: false }, 'MI_Lens_Amber'),
     chrome: std({ color: 0xe6e9ee, metalness: 1, roughness: 0.1, envMapIntensity: 1.2 }, 'MI_Chrome_Reflector'),
     // vacuum-metallised aluminium used inside lamp housings: less mirror-like than chrome, slightly dimpled
@@ -303,7 +381,7 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     towRed: std({ color: 0xcf1111, metalness: 0.4, roughness: 0.42 }, 'MI_Tow_Hook_Red'),
     shell: [] as THREE.Material[],
   }
-  M.shell = [M.paint, M.glass, M.glassRear, M.carbonGloss, M.plasticTrim, M.rubberSeal, M.lensClear, M.lensRed, M.lensAmber, M.meshGrille, M.plate]
+  M.shell = [M.paint, M.glass, M.glassRear, M.glossBlack, M.satinBlack, M.carbonGloss, M.plasticTrim, M.rubberSeal, M.lensClear, M.lensRed, M.lensAmber, M.meshGrille, M.plate]
   M.seatFabric.name = 'MI_Seat_TechnicalFabric'
   return M
 }

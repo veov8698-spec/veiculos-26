@@ -361,128 +361,197 @@ function arcText(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: nu
 export type TireKind = 'gravel' | 'asphalt' | 'snow' | 'mud'
 
 /** polar texture for sidewall, canvas covers outer tread radius */
-export function sidewallTex(kind: TireKind, band: string, size: string, ratio: number, wear = 0.5) {
-  const S = 2048
-  const c = canvas(S, S)
-  const ctx = c.getContext('2d')!
-  const cx = S / 2
-  const R = S / 2
-  ctx.fillStyle = '#111214'
-  ctx.fillRect(0, 0, S, S)
+export function sidewallTex(kind: TireKind, band: string, size: string, ratio: number, wear = 0.5, stencil = true) {
+  return memo(`sidewall:${kind}:${band}:${size}:${ratio.toFixed(3)}:${wear.toFixed(2)}:${stencil ? 1 : 0}`, () => {
+    const S = 2048
+    const c = canvas(S, S)
+    const ctx = c.getContext('2d')!
+    const cx = S / 2
+    const R = S / 2
+    ctx.fillStyle = '#111214'
+    ctx.fillRect(0, 0, S, S)
 
-  // Radial vulcanized rubber micro-grain & subtle sidewall contour shading
-  const radG = ctx.createRadialGradient(cx, cx, R * ratio, cx, cx, R)
-  radG.addColorStop(0, '#090a0b')
-  radG.addColorStop(0.28, '#191a1d')
-  radG.addColorStop(0.62, '#222428')
-  radG.addColorStop(0.88, '#17181b')
-  radG.addColorStop(1, '#0d0e10')
-  ctx.fillStyle = radG
-  ctx.fillRect(0, 0, S, S)
+    // Visible sidewall radial zone runs strictly between rIn (ratio) and rOut (~0.91)
+    const rIn = Math.max(0.46, Math.min(0.74, ratio))
+    const rOut = kind === 'asphalt' ? 0.918 : 0.892
+    const rSpan = Math.max(0.14, rOut - rIn)
+    const rMid = rIn + rSpan * 0.54
 
-  // Serrated knurled rubber band (authentic motorsport mould texture)
-  const knurlR0 = R * (ratio + 0.055)
-  const knurlR1 = R * (ratio + 0.125)
-  ctx.strokeStyle = 'rgba(255,255,255,0.09)'
-  ctx.lineWidth = 2.2
-  for (let i = 0; i < 360; i++) {
-    const a = (i / 360) * Math.PI * 2
-    ctx.beginPath()
-    ctx.moveTo(cx + Math.cos(a) * knurlR0, cx + Math.sin(a) * knurlR0)
-    ctx.lineTo(cx + Math.cos(a + 0.004) * knurlR1, cx + Math.sin(a + 0.004) * knurlR1)
-    ctx.stroke()
-  }
+    // Radial vulcanized rubber micro-grain & subtle sidewall contour shading
+    const radG = ctx.createRadialGradient(cx, cx, R * rIn, cx, cx, R)
+    radG.addColorStop(0, '#090a0b')
+    radG.addColorStop(0.28, '#181a1d')
+    radG.addColorStop(0.6, '#212328')
+    radG.addColorStop(0.88, '#16181b')
+    radG.addColorStop(1, '#0d0e10')
+    ctx.fillStyle = radG
+    ctx.fillRect(0, 0, S, S)
 
-  // Concentric moulded ribs
-  for (let i = 0; i < 36; i++) {
-    const r = R * (ratio + 0.03 + i * 0.0068)
-    ctx.strokeStyle = i % 4 === 0 ? 'rgba(85,88,94,0.55)' : 'rgba(0,0,0,0.55)'
-    ctx.lineWidth = i % 4 === 0 ? 3 : 1.8
-    ctx.beginPath()
-    ctx.arc(cx, cx, r, 0, Math.PI * 2)
-    ctx.stroke()
-  }
+    // Serrated knurled rubber band near inner bead (authentic motorsport mould texture)
+    const knurlR0 = R * (rIn + rSpan * 0.06)
+    const knurlR1 = R * (rIn + rSpan * 0.24)
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)'
+    ctx.lineWidth = 2.2
+    for (let i = 0; i < 360; i++) {
+      const a = (i / 360) * Math.PI * 2
+      ctx.beginPath()
+      ctx.moveTo(cx + Math.cos(a) * knurlR0, cx + Math.sin(a) * knurlR0)
+      ctx.lineTo(cx + Math.cos(a + 0.004) * knurlR1, cx + Math.sin(a + 0.004) * knurlR1)
+      ctx.stroke()
+    }
 
-  // Upper shoulder lug emboss ring
-  ctx.strokeStyle = 'rgba(55,58,64,0.65)'
-  ctx.lineWidth = R * 0.038
-  ctx.setLineDash([R * 0.055, R * 0.022])
-  ctx.beginPath()
-  ctx.arc(cx, cx, R * 0.945, 0, Math.PI * 2)
-  ctx.stroke()
-  ctx.setLineDash([])
+    // Fine concentric moulded ribs
+    for (let i = 0; i < 24; i++) {
+      const r = R * (rIn + rSpan * (0.04 + (i / 24) * 0.22))
+      ctx.strokeStyle = i % 4 === 0 ? 'rgba(82,85,92,0.48)' : 'rgba(0,0,0,0.52)'
+      ctx.lineWidth = i % 4 === 0 ? 2.6 : 1.6
+      ctx.beginPath()
+      ctx.arc(cx, cx, r, 0, Math.PI * 2)
+      ctx.stroke()
+    }
 
-  // Twin colour compound identification arcs
-  ctx.lineWidth = R * 0.024
-  ctx.strokeStyle = band
-  ctx.beginPath()
-  ctx.arc(cx, cx, R * 0.72, -Math.PI * 0.86, -Math.PI * 0.14)
-  ctx.stroke()
-  ctx.beginPath()
-  ctx.arc(cx, cx, R * 0.72, Math.PI * 0.14, Math.PI * 0.86)
-  ctx.stroke()
+    const brand =
+      kind === 'asphalt'
+        ? 'KAIRO  P-ZERO  WRC'
+        : kind === 'snow'
+          ? 'KAIRO  ICE-ZERO  WRC'
+          : kind === 'mud'
+            ? 'KAIRO  MUD-PRO  4X4'
+            : 'KAIRO  RALLY1  WRC'
+    const sub =
+      kind === 'asphalt'
+        ? 'TARMAC  COMPETITION'
+        : kind === 'snow'
+          ? 'WINTER  STAGE  SPEC'
+          : kind === 'mud'
+            ? 'EXTREME  EXPEDITION'
+            : 'GRAVEL  COMPETITION'
 
-  // Thin white inner pin-ring
-  ctx.lineWidth = R * 0.006
-  ctx.strokeStyle = 'rgba(245,245,240,0.75)'
-  ctx.beginPath()
-  ctx.arc(cx, cx, R * 0.692, 0, Math.PI * 2)
-  ctx.stroke()
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
 
-  // Bold high-contrast raised white/colored motorsport tire stencil lettering
-  const brand =
-    kind === 'asphalt'
-      ? 'KAIRO  P-ZERO  WRC'
-      : kind === 'snow'
-        ? 'KAIRO  ICE-ZERO  RALLY'
-        : kind === 'mud'
-          ? 'KAIRO  MUD-TERRAIN  PRO'
-          : 'KAIRO  SCORPION  GRAVEL'
-  const sub =
-    kind === 'asphalt'
-      ? 'COMPETITION  TARMAC'
-      : kind === 'snow'
-        ? 'STUDDED  WINTER  SPEC'
-        : kind === 'mud'
-          ? 'EXTREME  OFF-ROAD  4X4'
-          : 'RALLY  STAGE  COMPOUND'
+    if (stencil) {
+      // Bold high-contrast WRC painted tire-stencil arcs + colored compound brackets!
+      const rStripeIn = R * (rIn + rSpan * 0.21)
+      const rStripeOut = R * (rIn + rSpan * 0.87)
 
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
+      // Colored compound identification arcs framing top & bottom lettering
+      ctx.lineWidth = Math.max(8, R * rSpan * 0.085)
+      ctx.strokeStyle = band
+      for (const baseAng of [-Math.PI / 2, Math.PI / 2]) {
+        ctx.beginPath()
+        ctx.arc(cx, cx, rStripeIn, baseAng - 0.82, baseAng + 0.82)
+        ctx.stroke()
+      }
 
-  // Top bold stencil
-  ctx.font = `italic 900 ${R * 0.092}px "Arial Black", Impact, Arial, sans-serif`
-  ctx.fillStyle = '#f6f6f2'
-  arcText(ctx, brand, cx, cx, R * 0.825, -Math.PI / 2, false)
+      // Crisp thin outer motorsport pin-arcs on left & right
+      ctx.lineWidth = Math.max(5, R * rSpan * 0.048)
+      ctx.strokeStyle = 'rgba(248,249,252,0.88)'
+      for (const sideAng of [0, Math.PI]) {
+        ctx.beginPath()
+        ctx.arc(cx, cx, rStripeOut, sideAng - 0.42, sideAng + 0.42)
+        ctx.stroke()
+      }
 
-  // Opposite bottom bold stencil so wheel always displays crisp lettering while spinning
-  ctx.fillStyle = band === '#111111' ? '#f6f6f2' : '#f6f6f2'
-  arcText(ctx, sub, cx, cx, R * 0.825, Math.PI / 2, true)
+      // Oversized crisp white/colored stencil lettering dead-center in the visible sidewall!
+      const mainFontPx = Math.round(Math.min(R * 0.098, R * rSpan * 0.44))
+      ctx.font = `italic 900 ${mainFontPx}px "Arial Black", Impact, Arial, sans-serif`
+      ctx.fillStyle = '#fafbf8'
+      arcText(ctx, brand, cx, cx, R * rMid, -Math.PI / 2, false)
+      arcText(ctx, sub, cx, cx, R * rMid, Math.PI / 2, true)
 
-  // Left & right sidewall size + FIA Rally spec markings
-  ctx.font = `900 ${R * 0.056}px "Arial Black", Arial, sans-serif`
-  ctx.fillStyle = band
-  arcText(ctx, size, cx, cx, R * 0.815, 0, false)
-  arcText(ctx, 'FIA  WRC', cx, cx, R * 0.815, Math.PI, false)
+      // Colored compound & tire size badges at 3 o'clock & 9 o'clock
+      const sideFontPx = Math.round(Math.min(R * 0.068, R * rSpan * 0.31))
+      ctx.font = `italic 900 ${sideFontPx}px "Arial Black", Arial, sans-serif`
+      ctx.fillStyle = band
+      arcText(ctx, size, cx, cx, R * (rIn + rSpan * 0.52), 0, false)
+      arcText(ctx, 'FIA · WRC', cx, cx, R * (rIn + rSpan * 0.52), Math.PI, false)
+    } else {
+      // Classic / Off-Road clean black rubber: subtle embossed dark-vulcanized lettering only (no bright paint stencil)
+      const embFontPx = Math.round(Math.min(R * 0.072, R * rSpan * 0.34))
+      ctx.font = `900 ${embFontPx}px "Arial Black", Arial, sans-serif`
+      ctx.fillStyle = '#2d3036'
+      arcText(ctx, brand, cx, cx, R * rMid, -Math.PI / 2, false)
+      arcText(ctx, size, cx, cx, R * rMid, Math.PI / 2, true)
+      ctx.font = `bold ${Math.round(embFontPx * 0.55)}px Arial, sans-serif`
+      ctx.fillStyle = '#26292e'
+      arcText(ctx, 'RADIAL  REINFORCED  ·  OFF-ROAD  SPEC', cx, cx, R * (rIn + rSpan * 0.28), 0, false)
+    }
 
-  // Fine moulded technical markings
-  ctx.font = `bold ${R * 0.028}px Arial, sans-serif`
-  ctx.fillStyle = '#b8babf'
-  arcText(ctx, 'RADIAL  TUBELESS  ·  REINFORCED  SIDEWALL  ·  FOR  RALLY  COMPETITION', cx, cx, R * 0.655, -Math.PI / 2, false)
-  ctx.font = `bold ${R * 0.03}px monospace`
-  arcText(ctx, `DOT  4K2X  KRXE  4826  ·  ${size}  94W`, cx, cx, R * 0.655, Math.PI / 2, true)
+    // Scuffs and subtle stage dust
+    for (let i = 0; i < 45 * wear; i++) {
+      ctx.strokeStyle = `rgba(145,142,135,${0.03 + rnd() * 0.06})`
+      ctx.lineWidth = 1 + rnd() * 2
+      const a = rnd() * Math.PI * 2
+      const r = R * (rIn + 0.03 + rnd() * (rSpan - 0.04))
+      ctx.beginPath()
+      ctx.arc(cx, cx, r, a, a + rnd() * 0.22)
+      ctx.stroke()
+    }
+    return toTex(c, { aniso: 16 })
+  })
+}
 
-  // Scuffs and subtle stage dust
-  for (let i = 0; i < 65 * wear; i++) {
-    ctx.strokeStyle = `rgba(145,142,135,${0.04 + rnd() * 0.08})`
-    ctx.lineWidth = 1 + rnd() * 2
-    const a = rnd() * Math.PI * 2
-    const r = R * (ratio + 0.06 + rnd() * (0.94 - ratio - 0.07))
-    ctx.beginPath()
-    ctx.arc(cx, cx, r, a, a + rnd() * 0.25)
-    ctx.stroke()
-  }
-  return toTex(c, { aniso: 16 })
+/** Polar transparent decal texture for lateral rim-flange motorsport lettering (OZ / Speedline WRC style) */
+export function rimLipTex(accent: string, lightText: boolean) {
+  return memo(`rimLip:${accent}:${lightText ? 1 : 0}`, () => {
+    const S = 1024
+    const c = canvas(S, S)
+    const ctx = c.getContext('2d')!
+    const cx = S / 2
+    const R = S / 2
+    ctx.clearRect(0, 0, S, S)
+
+    const txtCol = lightText ? '#f6f8fc' : '#101216'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+
+    // RingGeometry(rr * 0.80, rr * 0.99) maps UV radius linearly from 0.80/0.99 (~0.808) to 1.0 of R!
+    const rText = R * 0.905
+    ctx.font = `italic 900 ${Math.round(R * 0.066)}px "Arial Black", Impact, Arial, sans-serif`
+    ctx.fillStyle = txtCol
+    arcText(ctx, 'KAIRO  CORSE  ·  FORGED  WRC', cx, cx, rText, -Math.PI / 2, false)
+    arcText(ctx, 'RALLY1  MAGNESIUM  SPEC', cx, cx, rText, Math.PI / 2, true)
+
+    // Accent motorsport hash ticks at 0 and PI
+    ctx.fillStyle = accent
+    ctx.font = `900 ${Math.round(R * 0.062)}px "Arial Black", Arial, sans-serif`
+    arcText(ctx, '///  FIA', cx, cx, rText, 0, false)
+    arcText(ctx, 'WRC  ///', cx, cx, rText, Math.PI, false)
+
+    return toTex(c, { aniso: 16 })
+  })
+}
+
+/** Optical prismatic micro-flute + Fresnel ring normal/bump map for realistic automotive headlamp & taillamp lens refraction */
+export function lampOpticsTex(repeat: [number, number] = [1, 1]) {
+  return memo(`lampOptics:${repeat}`, () => {
+    const S = 512
+    const c = canvas(S, S)
+    const g = c.getContext('2d')!
+    const img = g.createImageData(S, S)
+    const cx = S / 2,
+      cy = S / 2
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const u = (x - cx) / cx
+        const v = (y - cy) / cy
+        const r = Math.hypot(u * 0.75, v)
+        // Subtle vertical optical flutes + concentric Fresnel lens curvature + micro-hex facets
+        const flute = Math.cos(x * 0.42) * 0.35 + Math.cos((x + y * 0.5) * 0.22) * 0.2
+        const fresnel = Math.sin(r * 26.0) * 0.25 * Math.min(1, r * 1.2)
+        const nx = 128 + Math.round((flute + u * 0.35 + fresnel * (u / (r + 0.01))) * 52)
+        const ny = 128 + Math.round((v * 0.45 + Math.sin(y * 0.36) * 0.22 + fresnel * (v / (r + 0.01))) * 52)
+        const i = (y * S + x) * 4
+        img.data[i] = Math.max(0, Math.min(255, nx))
+        img.data[i + 1] = Math.max(0, Math.min(255, ny))
+        img.data[i + 2] = 245
+        img.data[i + 3] = 255
+      }
+    }
+    g.putImageData(img, 0, 0)
+    return toTex(c, { srgb: false, repeat, aniso: 8 })
+  })
 }
 
 /** Deep black ribbed rubber/velour motorsport floor mat texture */

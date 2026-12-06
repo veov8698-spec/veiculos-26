@@ -4,6 +4,7 @@ import type { Livery } from './livery'
 
 export type WingKind = 'gt' | 'twin' | 'roof' | 'duck' | 'lip' | 'none'
 export type ExhaustKind = 'centerDual' | 'wideDual' | 'quad' | 'centerOval' | 'classicTwin'
+export type AeroStyle = 'rally1' | 'shark' | 'groupA'
 
 export interface CarSpec {
   id: string
@@ -41,6 +42,7 @@ export interface CarSpec {
   // running gear
   tire: { R: number; w: number; rim: number; kind: TireKind; style: 'multi' | 'mesh' | 'split' | 'aero'; spokes: number; band: string; size: string; disc: number; rimColor: number; caliper: number; spring: number }
   // features
+  aeroStyle: AeroStyle
   head: HeadKind
   wing: WingKind
   hoodVents: 'none' | 'louvers' | 'center' | 'nostril'
@@ -66,9 +68,11 @@ export interface CarSpec {
   seatAccent: number
   harnessRed: boolean
   flareLip: number
+  wheelLettering: boolean
 }
 
 const base = {
+  aeroStyle: 'rally1' as AeroStyle,
   head: 'dual' as HeadKind,
   wing: 'none' as WingKind,
   hoodVents: 'none' as const,
@@ -90,6 +94,7 @@ const base = {
   openRear: false,
   dirt: 0,
   flareLip: 0.016,
+  wheelLettering: true,
 }
 
 const L = (p: Partial<Livery> & Pick<Livery, 'base' | 'dark' | 'a1' | 'a2' | 'pattern' | 'number' | 'name' | 'silhouette'>): Livery => ({
@@ -128,7 +133,7 @@ export const SPECS: CarSpec[] = [
     hoodNose: 0.72, hoodLead: 0.78, hoodMid: 0.86, beltF: 0.98, beltR: 1.0, tailTop: 1.02,
     xa: 0.7, xb: 0.0, xc: -1.0, xd: -1.55, yr: 1.38, wtF: 0.6, wtR: 0.57, doors: 4, bPillar: 0.45,
     tire: { R: 0.335, w: 0.225, rim: 0.21, kind: 'asphalt', style: 'split', spokes: 7, band: '#e11d2e', size: '225/45 R18', disc: 0.165, rimColor: 0xc8cdd6, caliper: 0xe11d2e, spring: 0xe11d2e },
-    wing: 'gt', hoodVents: 'center', splitter: 'big', exhaustKind: 'quad', dual: true, tipZ: 0.46, diffuser: true, skirts: 'slim',
+    aeroStyle: 'shark', head: 'quad', wing: 'gt', hoodVents: 'center', splitter: 'big', exhaustKind: 'quad', dual: true, tipZ: 0.46, diffuser: true, skirts: 'slim',
     plate: 'RLY 77', dirt: 0.06,
     livery: L({ base: '#f2f3f6', dark: '#0c0e12', a1: '#d4111f', a2: '#141820', a3: '#f2c200', pattern: 1, number: '77', name: 'APEX EAGLE', silhouette: 'eagle', silhouetteColor: '#101318', sponsors: ['STRADA CORSE', 'VELOX PRO', 'IRONWORKS'] }),
     seatAccent: 0x221215, harnessRed: true,
@@ -145,7 +150,7 @@ export const SPECS: CarSpec[] = [
     hoodNose: 0.62, hoodLead: 0.68, hoodMid: 0.78, beltF: 0.9, beltR: 0.96, tailTop: 0.93,
     xa: 0.78, xb: 0.05, xc: -0.85, xd: -1.55, yr: 1.27, wtF: 0.58, wtR: 0.55, doors: 2, bPillar: null,
     tire: { R: 0.325, w: 0.225, rim: 0.205, kind: 'asphalt', style: 'mesh', spokes: 10, band: '#ff7a00', size: '235/45 R18', disc: 0.16, rimColor: 0xc59b38, caliper: 0xff7a00, spring: 0xff7a00 },
-    wing: 'duck', hoodVents: 'center', splitter: 'big', exhaustKind: 'centerDual', tipZ: 0.08, dual: true, diffuser: true, skirts: 'slim',
+    aeroStyle: 'shark', head: 'slim', wing: 'duck', hoodVents: 'center', splitter: 'big', exhaustKind: 'centerDual', tipZ: 0.08, dual: true, diffuser: true, skirts: 'slim',
     plate: 'TGR 03', dirt: 0.05,
     livery: L({ base: '#ff6200', dark: '#0b0c0f', a1: '#101215', a2: '#ffffff', a3: '#ffc400', pattern: 3, number: '03', name: 'BENGAL COUPE', silhouette: 'tiger', silhouetteColor: '#0b0c0f', sponsors: ['HELIOS FUEL', 'TIGRE RACING', 'KAIRO WRC'] }),
     seatAccent: 0x26170c, harnessRed: false,
@@ -179,8 +184,8 @@ export const SPECS: CarSpec[] = [
     hoodNose: 0.72, hoodLead: 0.75, hoodMid: 0.79, beltF: 0.94, beltR: 0.96, tailTop: 0.98,
     xa: 0.58, xb: 0.27, xc: -0.95, xd: -1.4, yr: 1.38, wtF: 0.57, wtR: 0.56, doors: 2, bPillar: 0.7,
     tire: { R: 0.315, w: 0.205, rim: 0.19, kind: 'gravel', style: 'multi', spokes: 15, band: '#f2c200', size: '205/65 R15', disc: 0.145, rimColor: 0xd4a838, caliper: 0xe11d2e, spring: 0x1d4fd8 },
-    head: 'round', wing: 'duck', hoodVents: 'louvers', spotlights: 4, splitter: 'lip', skirts: 'slim', mudFlaps: true, exhaustKind: 'classicTwin', dual: true, tipZ: 0.4,
-    plate: 'GRP 95', dirt: 0.22, flareLip: 0.022,
+    aeroStyle: 'groupA', head: 'round', wing: 'duck', hoodVents: 'louvers', spotlights: 4, splitter: 'lip', skirts: 'slim', mudFlaps: true, exhaustKind: 'classicTwin', dual: true, tipZ: 0.4,
+    plate: 'GRP 95', dirt: 0.22, flareLip: 0.022, wheelLettering: false,
     livery: L({ base: '#0f296b', dark: '#081538', a1: '#f2c200', a2: '#4cc3ff', a3: '#e11d2e', pattern: 4, number: '555', name: 'CLASSIC GROUP A', silhouette: 'lion', silhouetteColor: '#f2c200', sponsors: ['GOLD LION', 'ROSSO CORSE', 'KAIRO WRC'] }),
     seatAccent: 0x0e2254, harnessRed: true,
   },
@@ -196,7 +201,7 @@ export const SPECS: CarSpec[] = [
     hoodNose: 0.66, hoodLead: 0.72, hoodMid: 0.83, beltF: 0.92, beltR: 0.97, tailTop: 0.95,
     xa: 0.72, xb: 0.08, xc: -0.95, xd: -1.65, yr: 1.3, wtF: 0.62, wtR: 0.6, doors: 2, bPillar: 0.7,
     tire: { R: 0.335, w: 0.295, rim: 0.23, kind: 'asphalt', style: 'aero', spokes: 5, band: '#b8ff00', size: '305/30 R19', disc: 0.18, rimColor: 0x181a1f, caliper: 0xb8ff00, spring: 0xb8ff00 },
-    wing: 'gt', hoodVents: 'center', intakes: 'big', splitter: 'canards', diffuser: true, skirts: 'slim', exhaustKind: 'centerOval', tipZ: 0.0, dual: true,
+    aeroStyle: 'shark', head: 'quad', wing: 'gt', hoodVents: 'center', intakes: 'big', splitter: 'canards', diffuser: true, skirts: 'slim', exhaustKind: 'centerOval', tipZ: 0.0, dual: true,
     plate: 'VNM 66', dirt: 0.04, flareLip: 0.03,
     livery: L({ base: '#111317', dark: '#07080a', a1: '#b8ff00', a2: '#00f0ff', a3: '#ffffff', pattern: 5, number: '66', name: 'VENOM WIDEBODY', silhouette: 'cobra', silhouetteColor: '#b8ff00', sponsors: ['VENOM LAB', 'KAIRO P-ZERO', 'HELIOS'] }),
     seatAccent: 0x162208, harnessRed: false,
@@ -213,8 +218,8 @@ export const SPECS: CarSpec[] = [
     hoodNose: 0.82, hoodLead: 0.88, hoodMid: 0.95, beltF: 1.06, beltR: 1.08, tailTop: 1.08,
     xa: 0.62, xb: 0.0, xc: -1.1, xd: -1.75, yr: 1.5, wtF: 0.6, wtR: 0.58, doors: 2, bPillar: 0.62,
     tire: { R: 0.355, w: 0.235, rim: 0.195, kind: 'gravel', style: 'aero', spokes: 8, band: '#f2c200', size: '235/65 R16', disc: 0.15, rimColor: 0xebeae4, caliper: 0xe11d2e, spring: 0x1d4fd8 },
-    wing: 'roof', hoodVents: 'louvers', roofLights: true, snorkel: true, mudFlaps: true, splitter: 'lip', skirts: 'tube', spotlights: 2, exhaustKind: 'wideDual', dual: true, tipZ: 0.42,
-    plate: 'SCP 41', dirt: 0.42, flareLip: 0.022,
+    aeroStyle: 'groupA', head: 'dual', wing: 'roof', hoodVents: 'louvers', roofLights: true, snorkel: true, mudFlaps: true, splitter: 'lip', skirts: 'tube', spotlights: 2, exhaustKind: 'wideDual', dual: true, tipZ: 0.42,
+    plate: 'SCP 41', dirt: 0.42, flareLip: 0.022, wheelLettering: false,
     livery: L({ base: '#f2b800', dark: '#141518', a1: '#d4111f', a2: '#ffffff', a3: '#141518', pattern: 6, number: '41', name: 'SCORPION GRAVEL', silhouette: 'scorpion', silhouetteColor: '#111214', sponsors: ['SCORPION RAID', 'KAIRO GRAVEL', 'IRONWORKS'] }),
     seatAccent: 0x261d08, harnessRed: true,
   },
@@ -247,8 +252,8 @@ export const SPECS: CarSpec[] = [
     hoodNose: 0.85, hoodLead: 0.9, hoodMid: 0.96, beltF: 1.08, beltR: 1.1, tailTop: 1.1,
     xa: 0.7, xb: 0.18, xc: -1.3, xd: -1.75, yr: 1.58, wtF: 0.62, wtR: 0.6, doors: 4, bPillar: 0.5,
     tire: { R: 0.37, w: 0.265, rim: 0.2, kind: 'mud', style: 'multi', spokes: 10, band: '#ff7a00', size: '265/70 R16', disc: 0.16, rimColor: 0xbda060, caliper: 0xff7a00, spring: 0xff7a00 },
-    wing: 'none', hoodVents: 'louvers', roofLights: true, roofRack: true, snorkel: true, bullBar: true, mudFlaps: true, skirts: 'tube', spotlights: 2, splitter: 'lip', exhaustKind: 'classicTwin', dual: true, tipZ: 0.45,
-    plate: 'RAM 55', dirt: 0.32, flareLip: 0.028,
+    aeroStyle: 'groupA', head: 'quad', wing: 'none', hoodVents: 'louvers', roofLights: true, roofRack: true, snorkel: true, bullBar: true, mudFlaps: true, skirts: 'tube', spotlights: 2, splitter: 'lip', exhaustKind: 'classicTwin', dual: true, tipZ: 0.45,
+    plate: 'RAM 55', dirt: 0.32, flareLip: 0.028, wheelLettering: false,
     livery: L({ base: '#1e3d2b', dark: '#0b140e', a1: '#ff6a00', a2: '#f4f4f1', a3: '#d4af37', pattern: 8, number: '55', name: 'ALPINE RAM 4X4', silhouette: 'ram', silhouetteColor: '#ff6a00', sponsors: ['ALPENGLOW', 'KAIRO MUD-PRO', 'IRONWORKS'] }),
     seatAccent: 0x1c2b20, harnessRed: false,
   },
@@ -264,7 +269,7 @@ export const SPECS: CarSpec[] = [
     hoodNose: 0.66, hoodLead: 0.74, hoodMid: 0.88, beltF: 0.95, beltR: 1.0, tailTop: 1.0,
     xa: 0.4, xb: -0.1, xc: -0.85, xd: -1.35, yr: 1.3, wtF: 0.58, wtR: 0.55, doors: 2, bPillar: null,
     tire: { R: 0.385, w: 0.27, rim: 0.235, kind: 'gravel', style: 'mesh', spokes: 10, band: '#00e5ff', size: '275/60 R18', disc: 0.18, rimColor: 0xd0d5de, caliper: 0x00d4ff, spring: 0x00d4ff },
-    head: 'slim', wing: 'twin', hoodVents: 'center', roofScoop: true, intakes: 'big', splitter: 'canards', diffuser: true, exhaustKind: 'centerOval', dual: true, tipZ: 0.0, engineMid: true, openRear: true, skirts: 'slim',
+    aeroStyle: 'shark', head: 'slim', wing: 'twin', hoodVents: 'center', roofScoop: true, intakes: 'big', splitter: 'canards', diffuser: true, exhaustKind: 'centerOval', dual: true, tipZ: 0.0, engineMid: true, openRear: true, skirts: 'slim',
     plate: 'DRG 00', dirt: 0.15, flareLip: 0.024,
     livery: L({ base: '#0d1226', dark: '#060812', a1: '#00e5ff', a2: '#ff1e56', a3: '#ffffff', pattern: 9, number: '00', name: 'DRAGON PROTO', silhouette: 'dragon', silhouetteColor: '#00e5ff', sponsors: ['NEXORA HYPER', 'DRACO LABS', 'KAIRO WRC'] }),
     seatAccent: 0x0d2230, harnessRed: true,

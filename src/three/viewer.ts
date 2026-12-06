@@ -60,13 +60,17 @@ function envScene(id: EnvId): THREE.Scene {
     sc.add(m)
   }
   if (id === 'studio') {
-    mk([0.5, 0.52, 0.56], [0.75, 0.77, 0.8], [0.2, 0.21, 0.23])
-    panel(26, 14, 7, [0, 28, 0])
-    panel(4, 22, 9, [-24, 10, 8])
-    panel(4, 22, 8, [24, 10, -8])
-    panel(22, 5, 6, [0, 8, 26])
-    panel(22, 5, 5, [0, 8, -26])
-    panel(30, 2, 4, [0, 1, 30])
+    // High-contrast automotive photography cyclorama + overhead HDR softbox light-ribbons for crisp paint & glass reflections!
+    mk([0.28, 0.31, 0.36], [0.82, 0.85, 0.9], [0.14, 0.15, 0.17])
+    panel(32, 6, 14, [0, 26, 0], [0.98, 0.99, 1.0])
+    panel(30, 2.2, 18, [0, 21, 9], [1.0, 0.99, 0.97])
+    panel(30, 2.2, 18, [0, 21, -9], [0.95, 0.98, 1.0])
+    panel(5, 24, 13, [-24, 11, 10], [1.0, 1.0, 1.0])
+    panel(5, 24, 12, [24, 11, -10], [0.95, 0.98, 1.0])
+    panel(26, 4.5, 10, [0, 7.5, 26])
+    panel(26, 4.5, 9, [0, 7.5, -26])
+    panel(34, 1.8, 8, [26, 5.5, 0])
+    panel(34, 1.8, 8, [-26, 5.5, 0])
   } else if (id === 'overcast' || id === 'rain') {
     const k = id === 'rain' ? 0.62 : 1
     mk([0.85 * k, 0.9 * k, 0.96 * k], [1.05 * k, 1.08 * k, 1.12 * k], [0.22, 0.22, 0.22])
