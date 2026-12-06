@@ -1,3 +1,4 @@
+import { updateLive } from './cockpitLive'
 import * as THREE from 'three'
 import type { BuiltCar } from './car'
 import { groundTex } from './tex'
@@ -942,6 +943,16 @@ export class DriveController {
       const lit = clamp((this.rpm - 5200) / 2800, 0, 1)
       leds.forEach((l) => (l.mat.emissiveIntensity = lit >= l.t - 0.05 ? 3.4 : 0.08))
     }
+    // real-time cockpit displays (cluster, centre console, co-driver computer, rear smart panel)
+    updateLive(car.interior, {
+      rpm: this.rpm,
+      speed: absSpd * 3.6,
+      gear: this.gear === -1 ? 'R' : this.gear === 0 ? 'N' : String(this.gear),
+      boost: this.boost,
+      throttle: this.throttleS,
+      brake: braking,
+      running: true,
+    }, dt)
 
     // Animate volumetric blue Mach-diamond core + turbulent orange hydrocarbon plume + rear firelight!
     this.flameTimer = Math.max(0, this.flameTimer - dt)

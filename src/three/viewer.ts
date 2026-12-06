@@ -1,3 +1,4 @@
+import { updateLive } from './cockpitLive'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
@@ -717,6 +718,8 @@ export class Viewer {
           this.studioLightLevel = Math.max(0, this.studioLightLevel - dt * 4.5)
           this.car.setEngineLights(this.studioLightLevel, false)
         }
+        // live cockpit displays in Studio Mode (idle / revving telemetry)
+        updateLive(this.car.interior, { rpm: this.engineOn ? this.studioRpm : 0, speed: 0, gear: 'N', boost: this.studioRevTimer > 0.35 ? 1.4 : 0, throttle: this.studioRevTimer > 0.45 ? 0.95 : 0, brake: false, running: this.engineOn }, dt)
         // Studio Mode live desert breeze + engine rev micro-vibration on flexible safety whip & cloth flag
         this.car.updateWhip?.(dt, {
           vx: this.spinWheels ? 16 : 0,

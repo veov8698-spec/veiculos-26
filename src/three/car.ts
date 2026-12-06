@@ -1025,7 +1025,7 @@ export function buildCar(s: CarSpec): BuiltCar {
     driverZ: -0.36,
     seatLow: floorY + 0.17,
   }
-  const interior = buildInterior(M, cabin, { harnessRed: s.harnessRed, seatAccent: s.seatAccent, wheelWrap: s.wheelWrap, ambient: parseInt(s.livery.a1.replace('#', '').slice(0, 6), 16) || 0x1b5be0 })
+  const interior = buildInterior(M, cabin, { harnessRed: s.harnessRed, seatAccent: s.seatAccent, wheelWrap: s.wheelWrap, ambient: parseInt(s.livery.a1.replace('#', '').slice(0, 6), 16) || 0x1b5be0, carId: s.id, carName: s.name })
   root.add(interior)
   const steeringWheel = interior.getObjectByName('Steering_Wheel') ?? null
   // roof-line suede trims belong to the greenhouse so the roof cut-away hides them too
