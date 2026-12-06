@@ -222,7 +222,7 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       poly([[r, 0.28], [r + 2.2, 0.28], [r + 3.1, b + 0.3], [r, b + 0.3]], l.a1)
     }
 
-    // 2) Body-Contour-Following WRC Factory Geometric Shapes (modeled on Škoda Fabia RS Rally2 'dalli / MRF' & 'ŠKODA / TOTAL' references!)
+    // 2) AAA Factory WRC Contoured Livery Graphics (Curved S-Swooshes, Directional Gradients, Micro-Halftone Fades & Keylines — ZERO crude flat polygons!)
     const fx = c.fx ?? f - 0.82
     const rx = c.rx ?? r + 0.72
     const Ra = c.Ra ?? 0.41
@@ -231,109 +231,220 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     const tTop = c.tailTop ?? b
     const styleIdx = l.pattern % 4
     const bigLetters = Boolean(c.rearWordmark) || l.pattern % 2 === 0
-    const heroWord = (c.rearWordmark ? c.rearWordmark.replace(/\s+/g, '') : l.sponsors[0].split(' ')[0]).slice(0, 9)
+    const heroWord = (c.rearWordmark ? c.rearWordmark.replace(/\s+/g, ' ').trim().split(' ')[0] : l.sponsors[0].split(' ')[0]).slice(0, 8)
+    const doorMinX = rx + Ra + 0.14
+    const doorMaxX = fx - Ra - 0.14
+    const doorSpan = Math.max(0.62, doorMaxX - doorMinX)
+    const doorMidX = (doorMinX + doorMaxX) * 0.5
 
-    // 2a) Sweeping Diagonal Door-to-C-Pillar Multi-Tone Wedges following the beltline & rear haunch!
-    if (styleIdx === 0) {
-      // 'dalli / MRF' RS Rally2 diagonal crisp white + accent + carbon wedge rising from front arch to C-pillar/roof!
-      poly([[fx - Ra - 0.02, 0.24], [fx - 0.08, b - 0.04], [xd + 0.52, c.roofY + 0.04], [rx + 0.24, b + 0.06], [rx - 0.12, 0.24]], 'rgba(10,12,16,0.78)')
-      poly([[fx - Ra + 0.04, 0.52], [xa - 0.06, b - 0.02], [rx + 0.56, b + 0.02], [rx + 0.12, 0.5]], '#f6f7fa')
-      poly([[rx + 0.48, b - 0.14], [xd + 0.28, c.roofY + 0.02], [r - 0.04, tTop + 0.06], [r - 0.04, 0.44]], l.a1)
-    } else if (styleIdx === 1) {
-      // 'ŠKODA.be / TOTAL' diagonal multi-chevron sweep from front fender sill up into rear quarter!
-      poly([[fx - Ra - 0.06, 0.2], [xa + 0.05, b - 0.06], [xd + 0.4, c.roofY], [rx + 0.35, 0.22]], 'rgba(8,10,14,0.82)')
-      poly([[fx - Ra - 0.02, 0.48], [fx - Ra + 0.28, 0.2], [rx + 0.22, 0.2], [rx + 0.64, b - 0.12]], '#f6f7fa')
-      poly([[fx - Ra + 0.24, 0.22], [rx + Ra + 0.08, b - 0.22], [rx + Ra + 0.16, 0.22]], l.a1)
-      // Parallel speed-hash stripes up the C-pillar / rear door (exact reference detail!)
-      for (let hIdx = 0; hIdx < 6; hIdx++) {
-        const hx0 = rx + 0.22 + hIdx * 0.085
-        poly([[hx0, b - 0.08], [hx0 + 0.042, b - 0.08], [hx0 - 0.14, c.roofY], [hx0 - 0.182, c.roofY]], hIdx % 2 === 0 ? l.a2 : l.a1)
-      }
-    } else if (styleIdx === 2) {
-      // Twin Razor Slash + White Upper Greenhouse Shoulder Spear
-      poly([[xa + 0.12, b - 0.04], [xd + 0.18, c.roofY + 0.03], [xd - 0.12, tTop], [xa - 0.24, b - 0.18]], '#f5f7fb')
-      poly([[fx - Ra, 0.22], [rx + 0.45, b - 0.06], [rx + 0.15, b - 0.06], [fx - Ra - 0.28, 0.22]], l.a1)
-      poly([[rx + 0.22, b - 0.06], [xd + 0.08, tTop + 0.02], [r - 0.04, 0.48], [rx - 0.12, 0.22]], l.a2)
-    } else {
-      // Stepped Motorsport Chevron + Rear Haunch Arrow Block
-      poly([[fx - Ra + 0.05, 0.22], [c.doorX + 0.18, b - 0.12], [rx + 0.36, 0.22]], 'rgba(8,10,14,0.75)')
-      poly([[c.doorX - 0.08, 0.26], [rx + 0.58, b - 0.02], [xd + 0.22, c.roofY], [rx + 0.14, 0.26]], l.a1)
-      for (let hIdx = 0; hIdx < 5; hIdx++) {
-        const hx0 = c.doorX - 0.28 - hIdx * 0.09
-        poly([[hx0, 0.24], [hx0 + 0.048, 0.24], [hx0 + 0.22, 0.58], [hx0 + 0.172, 0.58]], '#f6f7fa')
-      }
-    }
-
-    // 2b) Wheel-Arch Contour Wraps (follow exact circular wheel arch geometry at fx & rx!)
-    const drawArchContour = (wx: number, rIn: number, rOut: number, a0: number, a1: number, col: string) => {
-      g.fillStyle = col
+    /** Draws a curved aerodynamic ribbon/wedge with directional gradient & optional crisp motorsport double-keyline! */
+    const drawSwoosh = (
+      topCurve: [number, number, number, number, number, number, number, number], // x0,y0, cx1,cy1, cx2,cy2, x1,y1
+      botCurve: [number, number, number, number, number, number, number, number],
+      colStart: string,
+      colEnd: string,
+      keylineCol?: string,
+      alpha = 0.92,
+    ) => {
+      g.save()
+      g.globalAlpha = alpha
+      const grd = g.createLinearGradient(px(topCurve[0]), py(topCurve[1]), px(topCurve[6]), py(topCurve[7]))
+      grd.addColorStop(0, colStart)
+      grd.addColorStop(1, colEnd)
+      g.fillStyle = grd
       g.beginPath()
-      const N = 28
-      for (let i = 0; i <= N; i++) {
-        const a = a0 + (a1 - a0) * (i / N)
-        const x = wx + Math.cos(a) * rOut
-        const y = (Ra - 0.075) + Math.sin(a) * rOut
-        if (i === 0) g.moveTo(px(x), py(y))
-        else g.lineTo(px(x), py(y))
-      }
-      for (let i = N; i >= 0; i--) {
-        const a = a0 + (a1 - a0) * (i / N)
-        const x = wx + Math.cos(a) * rIn
-        const y = (Ra - 0.075) + Math.sin(a) * rIn
-        g.lineTo(px(x), py(y))
-      }
+      g.moveTo(px(topCurve[0]), py(topCurve[1]))
+      g.bezierCurveTo(px(topCurve[2]), py(topCurve[3]), px(topCurve[4]), py(topCurve[5]), px(topCurve[6]), py(topCurve[7]))
+      g.lineTo(px(botCurve[6]), py(botCurve[7]))
+      g.bezierCurveTo(px(botCurve[4]), py(botCurve[5]), px(botCurve[2]), py(botCurve[3]), px(botCurve[0]), py(botCurve[1]))
       g.closePath()
       g.fill()
-    }
-    drawArchContour(fx, Ra - 0.01, Ra + 0.095, -0.15, Math.PI + 0.15, l.dark)
-    drawArchContour(fx, Ra + 0.095, Ra + 0.145, 0.22, Math.PI - 0.12, l.a1)
-    drawArchContour(fx, Ra + 0.145, Ra + 0.175, 0.45, Math.PI - 0.28, '#ffffff')
-    drawArchContour(rx, Ra - 0.01, Ra + 0.1, -0.15, Math.PI + 0.15, l.dark)
-    drawArchContour(rx, Ra + 0.1, Ra + 0.155, 0.15, Math.PI - 0.2, l.a2)
-
-    // 2c) Angled Front & Rear Bumper Corner Sponsor Color Blocks (like 'TOTAL' & 'MRF' in reference photos!)
-    poly([[f - 0.48, 0.08], [f + 0.05, 0.08], [f + 0.05, 0.36], [f - 0.36, 0.38]], l.a1)
-    poly([[f - 0.48, 0.36], [f + 0.05, 0.34], [f + 0.05, 0.42], [f - 0.42, 0.43]], '#ffffff')
-    poly([[r - 0.05, 0.08], [r + 0.46, 0.08], [r + 0.36, 0.4], [r - 0.05, 0.44]], l.a1)
-    poly([[r - 0.05, 0.42], [r + 0.38, 0.38], [r + 0.34, 0.45], [r - 0.05, 0.49]], '#ffffff')
-
-    // Sharp lower carbon rocker sill accent + racing belt pinstripe
-    poly([[r, 0], [f, 0], [f, 0.16], [r, 0.18]], l.dark)
-    poly([[r, 0.17], [f, 0.15], [f, 0.185], [r, 0.205]], l.a2)
-
-    // 3) Hero SVG animal silhouette (positioned cleanly on rear haunch when big door letters are active!)
-    if (!artCfg.skipExtraSil || !artImg) {
-      const silX = bigLetters ? rx + 0.18 : r + c.L * 0.31
-      const silY = Math.min(0.66, b * 0.68)
-      drawSilhouette(g, l.silhouette, px(silX), py(silY), (bigLetters ? 0.56 : 0.7) * ppm, silCol, silOutline, false, -0.04, 0.94)
+      if (keylineCol) {
+        g.strokeStyle = keylineCol
+        g.lineWidth = 0.0085 * ppm
+        g.beginPath()
+        g.moveTo(px(topCurve[0]), py(topCurve[1]))
+        g.bezierCurveTo(px(topCurve[2]), py(topCurve[3]), px(topCurve[4]), py(topCurve[5]), px(topCurve[6]), py(topCurve[7]))
+        g.stroke()
+      }
+      g.restore()
     }
 
-    // 4) Oversized Bold Door Typography on Selected Cars (like 'dalli' / 'ŠKODA') + Compact Fender/Door Competition Number!
-    if (bigLetters) {
-      // Giant bold tilted motorsport brand lettering across the door!
+    /** Subtle tapered motorsport speed-hash array (graduated width & opacity, looks factory-printed!) */
+    const drawSpeedHashes = (xStart: number, yStart: number, dxStep: number, dyStep: number, hLen: number, tiltX: number, count: number, col: string) => {
       g.save()
-      g.translate(px(c.doorX - 0.08), py(0.43))
+      for (let i = 0; i < count; i++) {
+        const t = i / Math.max(1, count - 1)
+        const wStrip = (0.044 - t * 0.022)
+        const x0h = xStart + i * dxStep
+        const y0h = yStart + i * dyStep
+        g.globalAlpha = 0.88 - t * 0.45
+        poly(
+          [
+            [x0h, y0h],
+            [x0h + wStrip, y0h],
+            [x0h + wStrip + tiltX, y0h + hLen],
+            [x0h + tiltX, y0h + hLen],
+          ],
+          col,
+        )
+      }
+      g.restore()
+    }
+
+    /** Soft satin-carbon rocker sill gradient anchoring the lower body visually */
+    {
+      const sillG = g.createLinearGradient(0, py(0.32), 0, py(0.06))
+      sillG.addColorStop(0, 'rgba(6,8,12,0.0)')
+      sillG.addColorStop(0.55, 'rgba(6,8,12,0.72)')
+      sillG.addColorStop(1, 'rgba(4,5,8,0.96)')
+      g.fillStyle = sillG
+      g.fillRect(px(r - 0.05), py(0.32), px(f + 0.05) - px(r - 0.05), py(0.0) - py(0.32))
+    }
+
+    // 2a) Refined Body-Contouring S-Swoosh Flank Accents (4 distinct factory WRC styles blending seamlessly with the AI wrap!)
+    if (styleIdx === 0) {
+      // Sweeping dark-carbon shoulder shadow + curved tapered accent spear rising into C-pillar
+      drawSwoosh(
+        [f - 0.25, 0.34, fx - 0.2, 0.32, doorMidX, 0.56, r - 0.02, tTop + 0.02],
+        [f - 0.25, 0.24, fx - 0.25, 0.2, doorMidX - 0.05, 0.42, r - 0.02, 0.62],
+        'rgba(8,10,16,0.08)',
+        'rgba(8,10,16,0.72)',
+        l.a2,
+        0.9,
+      )
+      drawSwoosh(
+        [fx - Ra + 0.12, 0.28, doorMidX + 0.25, 0.36, rx + 0.4, b - 0.16, xd + 0.22, c.roofY],
+        [fx - Ra + 0.12, 0.22, doorMidX + 0.2, 0.28, rx + 0.32, b - 0.28, xd - 0.06, tTop - 0.04],
+        l.a1,
+        l.dark,
+        '#ffffff',
+        0.86,
+      )
+      drawSpeedHashes(rx + 0.52, b - 0.18, -0.078, 0.028, 0.24, -0.14, 6, l.a2)
+    } else if (styleIdx === 1) {
+      // Sleek dual-tone motorsport contour wave hugging lower door & sweeping up rear quarter!
+      drawSwoosh(
+        [f - 0.1, 0.24, fx - 0.3, 0.28, doorMidX + 0.1, 0.48, r - 0.04, tTop - 0.02],
+        [f - 0.1, 0.15, fx - 0.3, 0.18, doorMidX - 0.1, 0.24, r - 0.04, 0.48],
+        'rgba(10,12,16,0.0)',
+        'rgba(10,12,16,0.78)',
+        '#ffffff',
+        0.88,
+      )
+      drawSwoosh(
+        [doorMinX - 0.1, 0.24, doorMidX, 0.38, rx + 0.55, b - 0.12, xd + 0.12, c.roofY],
+        [doorMinX - 0.1, 0.18, doorMidX - 0.08, 0.26, rx + 0.42, b - 0.22, r - 0.04, 0.68],
+        l.a1,
+        l.a1,
+        '#ffffff',
+        0.82,
+      )
+      drawSpeedHashes(rx + 0.34, b - 0.14, -0.072, 0.022, 0.22, -0.12, 7, '#ffffff')
+    } else if (styleIdx === 2) {
+      // Sharp razor-blade factory contour accent rising along the beltline crease into the rear spoiler shoulder!
+      drawSwoosh(
+        [fx + 0.15, 0.54, xa, b - 0.04, rx + 0.5, b - 0.02, r - 0.04, tTop + 0.02],
+        [fx + 0.15, 0.49, xa - 0.05, b - 0.11, rx + 0.42, b - 0.14, r - 0.04, tTop - 0.12],
+        'rgba(255,255,255,0.0)',
+        '#f4f6fa',
+        l.a1,
+        0.82,
+      )
+      drawSwoosh(
+        [fx - Ra + 0.08, 0.22, doorMidX + 0.12, 0.26, rx + 0.35, 0.46, r - 0.04, 0.68],
+        [fx - Ra + 0.08, 0.17, doorMidX + 0.08, 0.2, rx + 0.28, 0.34, r - 0.04, 0.44],
+        l.a1,
+        l.a2,
+        '#ffffff',
+        0.85,
+      )
+      drawSpeedHashes(doorMaxX - 0.06, 0.22, -0.08, 0.012, 0.12, 0.06, 6, l.a1)
+    } else {
+      // Subtle stealth aerodynamic contour ribbon + metallic accent pinstripe + rear haunch speed-hashes
+      drawSwoosh(
+        [f - 0.2, 0.3, fx - 0.1, 0.34, doorMidX, 0.52, xd + 0.18, c.roofY],
+        [f - 0.2, 0.22, fx - 0.12, 0.24, doorMidX - 0.08, 0.38, r - 0.04, 0.66],
+        'rgba(8,10,14,0.0)',
+        l.a1,
+        l.a2,
+        0.74,
+      )
+      drawSpeedHashes(rx + 0.44, b - 0.2, -0.075, 0.018, 0.18, -0.1, 6, '#ffffff')
+    }
+
+    // 2b) Razor-sharp twin rocker accent pinstripes running cleanly along the lower body character line (NO cartoon rainbow arch rings!)
+    poly([[r, 0.175], [f, 0.155], [f, 0.176], [r, 0.198]], l.a1)
+    poly([[r, 0.204], [f, 0.182], [f, 0.19], [r, 0.214]], '#ffffff')
+
+    // Subtle angled front & rear lower bumper corner motorsport flashes (blended cleanly via gradient)
+    drawSwoosh(
+      [f - 0.44, 0.36, f - 0.26, 0.35, f - 0.1, 0.34, f + 0.05, 0.33],
+      [f - 0.5, 0.14, f - 0.28, 0.14, f - 0.1, 0.14, f + 0.05, 0.14],
+      'rgba(0,0,0,0.0)',
+      l.a1,
+      '#ffffff',
+      0.84,
+    )
+    drawSwoosh(
+      [r - 0.05, 0.42, r + 0.12, 0.4, r + 0.26, 0.36, r + 0.42, 0.28],
+      [r - 0.05, 0.16, r + 0.12, 0.16, r + 0.26, 0.16, r + 0.46, 0.16],
+      l.a1,
+      'rgba(0,0,0,0.0)',
+      '#ffffff',
+      0.84,
+    )
+
+    // 3) Hero SVG animal silhouette (positioned cleanly on rear quarter/door where it never clashes with text!)
+    if (!artCfg.skipExtraSil || !artImg) {
+      const silX = bigLetters ? rx + 0.04 : r + c.L * 0.31
+      const silY = Math.min(0.68, b * 0.7)
+      drawSilhouette(g, l.silhouette, px(silX), py(silY), (bigLetters ? 0.5 : 0.68) * ppm, silCol, silOutline, false, -0.04, 0.92)
+    }
+
+    // 4) Auto-Fitted Oversized Motorsport Door Typography (strictly bounded inside [doorMinX, doorMaxX] so ZERO letters ever get clipped!)
+    if (bigLetters) {
+      g.save()
+      g.translate(px(doorMidX), py(0.39))
       if (leftSide) g.scale(-1, 1)
-      g.rotate(-0.11)
-      g.font = `italic 900 ${0.215 * ppm}px "Arial Black", Impact, Arial, sans-serif`
+      g.rotate(-0.075)
+      let fontH = 0.195 * ppm
+      g.font = `italic 900 ${fontH}px "Arial Black", Impact, Arial, sans-serif`
+      const maxTextW = doorSpan * 0.9 * ppm
+      const measured = g.measureText(heroWord).width
+      if (measured > maxTextW) {
+        fontH *= maxTextW / measured
+        g.font = `italic 900 ${fontH}px "Arial Black", Impact, Arial, sans-serif`
+      }
       g.textAlign = 'center'
       g.textBaseline = 'middle'
-      g.lineWidth = 0.026 * ppm
-      g.strokeStyle = '#07090d'
+      // Subtle dark motorsport drop-shadow + crisp keyline + metallic white/accent fill!
+      g.lineWidth = fontH * 0.14
+      g.strokeStyle = 'rgba(5,7,10,0.92)'
       g.strokeText(heroWord, 0, 0)
-      g.fillStyle = styleIdx === 1 ? '#ffffff' : l.a1 === '#101215' ? '#ffffff' : l.a1
+      const txtG = g.createLinearGradient(0, -fontH * 0.55, 0, fontH * 0.55)
+      if (styleIdx === 1 || lightBase) {
+        txtG.addColorStop(0, '#ffffff')
+        txtG.addColorStop(0.55, '#e8edf5')
+        txtG.addColorStop(1, '#bfc8d6')
+      } else {
+        txtG.addColorStop(0, '#ffffff')
+        txtG.addColorStop(0.45, l.a1 === '#101215' ? '#f5f7fb' : l.a1)
+        txtG.addColorStop(1, l.a2 === '#141820' ? '#e11d2e' : l.a2)
+      }
+      g.fillStyle = txtG
       g.fillText(heroWord, 0, 0)
       g.restore()
 
-      // Compact WRC fender/A-pillar competition number badge (just like #10 on the Fabia RS Rally2 reference!)
-      const nx = xa - 0.08
-      const ny = b - 0.14
-      txt(`#${l.number}`, nx, ny, 0.095, '#ffffff', true, '#06080c')
+      // Compact WRC front-fender competition number cleanly ahead of the mirror/A-pillar
+      const nx = Math.min(doorMaxX + 0.04, xa - 0.04)
+      const ny = b - 0.15
+      txt(`#${l.number}`, nx, ny, 0.086, '#ffffff', true, '#06080c')
     } else {
-      const nx = Math.min(f - 1.08, c.doorX + 0.34)
-      const ny = b - 0.27
-      const pw = 0.36 * ppm,
-        ph = 0.31 * ppm
+      const nx = Math.min(doorMaxX - 0.16, doorMidX + 0.14)
+      const ny = b - 0.26
+      const pw = 0.34 * ppm,
+        ph = 0.29 * ppm
       g.save()
       g.translate(px(nx), py(ny))
       g.transform(1, 0, -0.14, 1, 0, 0)
@@ -341,19 +452,19 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       g.fillRect(-pw / 2, -ph / 2, pw, ph)
       g.fillStyle = l.a1
       g.fillRect(-pw / 2, -ph / 2, pw, ph * 0.25)
-      g.lineWidth = 0.009 * ppm
+      g.lineWidth = 0.008 * ppm
       g.strokeStyle = '#0a0b0e'
       g.strokeRect(-pw / 2, -ph / 2, pw, ph)
       g.restore()
-      txt('FIA WRC', nx + 0.012, ny + 0.115, 0.038, '#ffffff', false)
-      txt(l.number, nx - 0.01, ny - 0.03, l.number.length > 2 ? 0.14 : 0.18, '#0a0b0e', false)
+      txt('FIA WRC', nx + 0.012, ny + 0.105, 0.036, '#ffffff', false)
+      txt(l.number, nx - 0.01, ny - 0.028, l.number.length > 2 ? 0.135 : 0.17, '#0a0b0e', false)
     }
 
     // 5) Crisp High-Contrast Bumper & Haunch Motorsport Sponsor Decals
-    txt(l.sponsors[2] ?? 'KAIRO', f - 0.24, 0.24, 0.068, '#ffffff', true, '#06080c')
-    txt(l.sponsors[1], r + 0.56, b - 0.04, 0.078, '#ffffff', true, '#06080c')
-    txt(l.sponsors[0], r + 0.22, 0.25, 0.058, '#ffffff', true, '#06080c')
-    txt(l.name, (r + f) * 0.5 - 0.06, 0.105, 0.048, '#ffffff', true, '#06080c')
+    txt(l.sponsors[2] ?? 'KAIRO', f - 0.22, 0.24, 0.062, '#ffffff', true, '#06080c')
+    txt(l.sponsors[1], r + 0.56, b - 0.06, 0.072, '#ffffff', true, '#06080c')
+    txt(l.sponsors[0], r + 0.22, 0.26, 0.054, '#ffffff', true, '#06080c')
+    txt(l.name, doorMidX, 0.11, 0.046, '#ffffff', true, '#06080c')
 
     return side
   }

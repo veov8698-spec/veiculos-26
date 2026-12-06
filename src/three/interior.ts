@@ -675,19 +675,19 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
       }
     }
 
-    // 3) Alcantara-wrapped A-pillars + roof-header (strictly tucked INSIDE exterior A-pillar & roof rail!)
+    // 3) Alcantara-wrapped A-pillars + roof-header (strictly tucked INSIDE the curved arched cantrail & front roof drop!)
     for (const sgn of [-1, 1]) {
       const a0 = new THREE.Vector3(c.xa - 0.105, dh - 0.005, sgn * (frontHw - 0.02))
-      const a1 = new THREE.Vector3(c.xb - 0.085, c.roofY - 0.048, sgn * (c.wRoof - 0.015))
-      const ap = barBetween(a0, a1, 0.052, 0.024, M.seatSuede)
+      const a1 = new THREE.Vector3(c.xb - 0.095, c.roofY - 0.082, sgn * (c.wRoof - 0.02))
+      const ap = barBetween(a0, a1, 0.048, 0.022, M.seatSuede)
       ap.name = `Pillar_A_Alcantara_${sgn > 0 ? 'R' : 'L'}`
       root.add(ap)
     }
     const header = barBetween(
-      new THREE.Vector3(c.xb - 0.06, c.roofY - 0.048, -(c.wRoof - 0.01)),
-      new THREE.Vector3(c.xb - 0.06, c.roofY - 0.048, c.wRoof - 0.01),
-      0.065,
-      0.022,
+      new THREE.Vector3(c.xb - 0.075, c.roofY - 0.076, -(c.wRoof - 0.015)),
+      new THREE.Vector3(c.xb - 0.075, c.roofY - 0.076, c.wRoof - 0.015),
+      0.06,
+      0.02,
       M.seatSuede,
     )
     header.name = 'Roof_Header_Alcantara'
@@ -1185,8 +1185,9 @@ export function buildCage(M: Mats, c: Cabin): THREE.Group {
       }
   }
   const aBaseX = Math.min(c.x0 - 0.11, c.xa - 0.14)
-  const roofF = c.xb - 0.075
-  // Clamp roof padding strictly between roofF - 0.04 and xh + 0.05 so it NEVER pokes through the windshield on ANY car!
+  const roofF = c.xb - 0.09
+  const roofFrontY = roof - 0.024
+  // Clamp roof padding strictly between roofF - 0.04 and xh + 0.05 so it NEVER pokes through the arched windshield header!
   const padFrontX = Math.min(roofF - 0.04, c.x0 - 0.56)
   const padRearX = Math.max(xh + 0.05, padFrontX - 0.34)
   const padRoofLen = Math.max(0.16, padFrontX - padRearX)
@@ -1196,7 +1197,7 @@ export function buildCage(M: Mats, c: Cabin): THREE.Group {
     // main hoop legs + roof
     tube([[xh, flo, s * Ws], [xh, c.beltY + 0.1, s * Ws], [xh, roof, s * Wr]], 0.12)
     // A-pillar + roof rail
-    tube([[aBaseX - 0.04, flo, s * Ws], [aBaseX, c.beltY - 0.03, s * (Ws - 0.02)], [roofF, roof, s * Wr], [xh, roof, s * Wr]], 0.14)
+    tube([[aBaseX - 0.04, flo, s * Ws], [aBaseX, c.beltY - 0.03, s * (Ws - 0.02)], [roofF, roofFrontY, s * Wr], [xh, roof, s * Wr]], 0.14)
     // door bars (two + X)
     tube([[aBaseX - 0.04, c.beltY - 0.28, s * Ws], [xh, c.beltY - 0.3, s * Ws]], 0.1)
     tube([[aBaseX - 0.02, c.beltY - 0.05, s * Ws], [xh, c.beltY - 0.1, s * Ws]], 0.1)
@@ -1211,7 +1212,7 @@ export function buildCage(M: Mats, c: Cabin): THREE.Group {
     foot([c.xBulk + 0.08, 0, s * (Ws - 0.1)])
     joint([xh, c.beltY + 0.1, s * Ws])
     joint([aBaseX, c.beltY - 0.03, s * (Ws - 0.02)])
-    joint([roofF, roof, s * Wr])
+    joint([roofF, roofFrontY, s * Wr])
     joint([xh, roof, s * Wr])
     joint([xh, c.beltY - 0.3, s * Ws])
     joint([xh, c.beltY - 0.1, s * Ws])
@@ -1223,14 +1224,14 @@ export function buildCage(M: Mats, c: Cabin): THREE.Group {
     pad.rotation.z = Math.PI / 2
     pad.position.set(c.x0 - 0.62, c.beltY - 0.075, s * Ws)
     g.add(pad)
-    const padR = mesh(new THREE.CylinderGeometry(0.027, 0.027, padRoofLen, 16), M.foam, 'Padding_Roof')
+    const padR = mesh(new THREE.CylinderGeometry(0.026, 0.026, padRoofLen, 16), M.foam, 'Padding_Roof')
     padR.rotation.z = Math.PI / 2
-    padR.position.set(padRoofMidX, roof - 0.008, s * Wr)
+    padR.position.set(padRoofMidX, roof - 0.016, s * Wr)
     g.add(padR)
   }
   // roof crossbars & hoop diagonal
   tube([[xh, roof, -Wr], [xh, roof, Wr]], 0.1)
-  tube([[roofF, roof, -Wr], [roofF, roof, Wr]], 0.1)
+  tube([[roofF, roofFrontY, -Wr], [roofF, roofFrontY, Wr]], 0.1)
   tube([[xh, c.beltY + 0.1, -Ws], [xh, roof, Wr]], 0.05)
   tube([[xh, c.beltY + 0.1, Ws], [xh, roof, -Wr]], 0.05)
   // harness bar
@@ -1245,6 +1246,6 @@ export function buildCage(M: Mats, c: Cabin): THREE.Group {
   rearBrace.name = 'Rear_StrutBrace'
   g.add(rearBrace)
   // roof diagonal
-  tube([[roofF, roof, -Wr], [xh, roof, Wr]], 0.1)
+  tube([[roofF, roofFrontY, -Wr], [xh, roof, Wr]], 0.1)
   return g
 }
