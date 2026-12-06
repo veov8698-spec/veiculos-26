@@ -410,7 +410,203 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
   return g
 }
 
-/** Heavy-duty matte-black painted steel rally security grille / louvered armor replacing glass on hardcore rally/raid specs! */
+const _strapMatCache = new Map<string, THREE.MeshPhysicalMaterial>()
+let _clothBackingMat: THREE.MeshPhysicalMaterial | null = null
+
+/** Procedural woven ballistic nylon cargo-strap material (real herringbone webbing + stitched borders!) */
+export function wovenCargoStrapMat(accentHex = '#e11d2e', baseHex = '#1d2026'): THREE.MeshPhysicalMaterial {
+  const key = `${baseHex}|${accentHex}`
+  const hit = _strapMatCache.get(key)
+  if (hit) return hit
+  const W = 256,
+    H = 64
+  const c = document.createElement('canvas')
+  c.width = W; c.height = H
+  const g = c.getContext('2d')!
+  const bc = document.createElement('canvas')
+  bc.width = W; bc.height = H
+  const bg = bc.getContext('2d')!
+
+  g.fillStyle = baseHex
+  g.fillRect(0, 0, W, H)
+  bg.fillStyle = '#808080'
+  bg.fillRect(0, 0, W, H)
+
+  // Colored motorsport racing edge stripes
+  g.fillStyle = accentHex
+  g.fillRect(0, 2, W, 8)
+  g.fillRect(0, H - 10, W, 8)
+
+  // Heavy herringbone woven nylon ribbing (visible yarn weave!)
+  for (let x = 0; x < W; x += 6) {
+    g.strokeStyle = 'rgba(255,255,255,0.08)'
+    g.lineWidth = 2
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 6, H * 0.5); g.lineTo(x, H); g.stroke()
+    bg.strokeStyle = '#d8d8d8'
+    bg.lineWidth = 2.5
+    bg.beginPath(); bg.moveTo(x, 0); bg.lineTo(x + 6, H * 0.5); bg.lineTo(x, H); bg.stroke()
+    bg.strokeStyle = '#383838'
+    bg.lineWidth = 1.5
+    bg.beginPath(); bg.moveTo(x + 3, 0); bg.lineTo(x + 9, H * 0.5); bg.lineTo(x + 3, H); bg.stroke()
+  }
+  // Longitudinal nylon warp threads + double-needle lockstitching
+  for (let y = 12; y < H - 12; y += 5) {
+    g.fillStyle = 'rgba(0,0,0,0.18)'
+    g.fillRect(0, y, W, 1.5)
+  }
+  g.strokeStyle = 'rgba(245,245,245,0.45)'
+  g.lineWidth = 1.8
+  g.setLineDash([8, 6])
+  g.beginPath(); g.moveTo(0, 12); g.lineTo(W, 12); g.moveTo(0, H - 12); g.lineTo(W, H - 12); g.stroke()
+  g.setLineDash([])
+
+  const map = new THREE.CanvasTexture(c)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.wrapS = map.wrapT = THREE.RepeatWrapping
+  map.repeat.set(6, 1)
+  map.anisotropy = 8
+  const bump = new THREE.CanvasTexture(bc)
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping
+  bump.repeat.set(6, 1)
+
+  const mat = new THREE.MeshPhysicalMaterial({
+    map,
+    bumpMap: bump,
+    bumpScale: 0.0045,
+    roughness: 0.88,
+    metalness: 0.02,
+    sheen: 0.55,
+    sheenRoughness: 0.72,
+    sheenColor: new THREE.Color(0xc8ccd4),
+    envMapIntensity: 0.55,
+  })
+  mat.name = 'MI_WovenBallistic_CargoStrap'
+  _strapMatCache.set(key, mat)
+  return mat
+}
+
+/** Procedural heavy Cordura / ballistic ripstop cloth canvas for FIA window safety covers */
+function ballisticClothBackingMat(): THREE.MeshPhysicalMaterial {
+  if (_clothBackingMat) return _clothBackingMat
+  const S = 512
+  const c = document.createElement('canvas')
+  c.width = S; c.height = S
+  const g = c.getContext('2d')!
+  const bc = document.createElement('canvas')
+  bc.width = S; bc.height = S
+  const bg = bc.getContext('2d')!
+
+  g.fillStyle = '#1d2026'
+  g.fillRect(0, 0, S, S)
+  bg.fillStyle = '#7c7c7c'
+  bg.fillRect(0, 0, S, S)
+
+  // Woven ripstop Cordura micro-canvas texture (visible warm charcoal cloth grain!)
+  for (let i = 0; i < S; i += 4) {
+    const strong = i % 16 === 0
+    g.fillStyle = strong ? 'rgba(255,255,255,0.065)' : 'rgba(255,255,255,0.028)'
+    g.fillRect(i, 0, strong ? 2 : 1, S)
+    g.fillStyle = strong ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.12)'
+    g.fillRect(0, i, S, strong ? 2 : 1)
+
+    bg.fillStyle = strong ? '#d0d0d0' : '#9c9c9c'
+    bg.fillRect(i, 0, strong ? 2 : 1, S)
+    bg.fillStyle = strong ? '#444444' : '#666666'
+    bg.fillRect(0, i, S, strong ? 2 : 1)
+  }
+  // Subtle diagonal woven ballistic fabric sheen + stitched reinforcement border
+  g.strokeStyle = 'rgba(220,225,235,0.035)'
+  g.lineWidth = 2
+  for (let d = -S; d < S * 2; d += 12) {
+    g.beginPath(); g.moveTo(d, 0); g.lineTo(d + S, S); g.stroke()
+  }
+  // Heavy perimeter lockstitch frame on the cloth panel
+  g.strokeStyle = 'rgba(230,234,240,0.28)'
+  g.lineWidth = 3
+  g.setLineDash([10, 7])
+  g.strokeRect(18, 18, S - 36, S - 36)
+  g.setLineDash([])
+
+  const map = new THREE.CanvasTexture(c)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+  const bump = new THREE.CanvasTexture(bc)
+  bump.anisotropy = 8
+
+  _clothBackingMat = new THREE.MeshPhysicalMaterial({
+    map,
+    bumpMap: bump,
+    bumpScale: 0.006,
+    roughness: 0.92,
+    metalness: 0.02,
+    sheen: 0.65,
+    sheenRoughness: 0.78,
+    sheenColor: new THREE.Color(0x9aa2b0),
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.5,
+  })
+  _clothBackingMat.name = 'MI_FIA_BallisticCloth_Panel'
+  return _clothBackingMat
+}
+
+/** Builds a flat woven ballistic ribbon strip along a 3D curve (authentic cargo webbing — never a round noodle!) */
+export function ribbonStrap(
+  pts: THREE.Vector3[],
+  width: number,
+  thick: number,
+  mat: THREE.Material,
+  outHint?: (p: THREE.Vector3) => THREE.Vector3,
+  name = 'Woven_CargoStrap',
+): THREE.Mesh {
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.45)
+  const segs = Math.max(16, pts.length * 7)
+  const pos: number[] = []
+  const uvs: number[] = []
+  const idx: number[] = []
+  const hw = width * 0.5
+  const ht = thick * 0.5
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs
+    const p = curve.getPointAt(u)
+    const T = curve.getTangentAt(u).normalize()
+    const h = outHint ? outHint(p).clone().normalize() : new THREE.Vector3(0, 1, 0)
+    // Normal perpendicular to tangent pointing toward outHint
+    const N = h.clone().addScaledVector(T, -h.dot(T))
+    if (N.lengthSq() < 1e-4) N.set(0, 0, 1).cross(T)
+    N.normalize()
+    const B = new THREE.Vector3().crossVectors(T, N).normalize()
+
+    // 4-corner flat rectangular webbing cross-section
+    const corners = [
+      p.clone().addScaledVector(B, -hw).addScaledVector(N, ht),
+      p.clone().addScaledVector(B, hw).addScaledVector(N, ht),
+      p.clone().addScaledVector(B, hw).addScaledVector(N, -ht),
+      p.clone().addScaledVector(B, -hw).addScaledVector(N, -ht),
+    ]
+    const vv = [0, 1, 1, 0]
+    for (let c = 0; c < 4; c++) {
+      pos.push(corners[c].x, corners[c].y, corners[c].z)
+      uvs.push(u * 2.5, vv[c])
+    }
+  }
+  for (let i = 0; i < segs; i++) {
+    const b0 = i * 4
+    const b1 = (i + 1) * 4
+    for (let c = 0; c < 4; c++) {
+      const c2 = (c + 1) % 4
+      idx.push(b0 + c, b1 + c, b1 + c2, b0 + c, b1 + c2, b0 + c2)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geo.setIndex(idx)
+  geo.computeVertexNormals()
+  return mesh(geo, mat, name)
+}
+
+/** Realistic FIA Woven Ballistic Nylon Window Safety Netting + Stitched Cordura Cloth Backing replacing glass on hardcore rally/raid specs! */
 export function steelWindowGrille(
   a: THREE.Vector3,
   b: THREE.Vector3,
@@ -421,36 +617,46 @@ export function steelWindowGrille(
   rearWindow = false,
 ): THREE.Group {
   const grp = new THREE.Group()
-  grp.name = rearWindow ? 'Steel_RearGrille' : 'Steel_WindowGrille'
+  grp.name = rearWindow ? 'FIA_RearClothArmor' : 'FIA_WindowSafetyNet'
 
   const rawN = new THREE.Vector3().crossVectors(b.clone().sub(a), d.clone().sub(a))
   const flip = rawN.dot(hint) < 0
   const N = rawN.normalize()
   if (flip) N.negate()
 
-  // 1) Recessed dark steel perforated mesh core + deep interior shadow backing
-  const meshPlate = mesh(
-    flip ? slab([a, d, c, b], 0.005, 0.003) : slab([a, b, c, d], 0.005, 0.003),
-    M.satinBlack,
-    'SteelGrille_BackingPlate',
-  )
-  const wireMesh = mesh(
-    flip
-      ? slab([a.clone().addScaledVector(N, 0.004), d.clone().addScaledVector(N, 0.004), c.clone().addScaledVector(N, 0.004), b.clone().addScaledVector(N, 0.004)], 0.003, 0.003)
-      : slab([a.clone().addScaledVector(N, 0.004), b.clone().addScaledVector(N, 0.004), c.clone().addScaledVector(N, 0.004), d.clone().addScaledVector(N, 0.004)], 0.003, 0.003),
-    M.meshGrille,
-    'SteelGrille_PerfMesh',
-  )
-  grp.add(meshPlate, wireMesh)
+  // 1) UV-mapped Heavy Woven Ballistic Ripstop Cordura Cloth Backing (real woven fabric grain + sheen, NO flat pitch-black slab!)
+  const clothMat = ballisticClothBackingMat()
+  const webMat = wovenCargoStrapMat('#8c929c', '#181b21')
+  {
+    const off = N.clone().multiplyScalar(0.002)
+    const qA = a.clone().add(off),
+      qB = b.clone().add(off),
+      qC = c.clone().add(off),
+      qD = d.clone().add(off)
+    const clothGeo = new THREE.BufferGeometry()
+    const pts = flip ? [qA, qD, qC, qB] : [qA, qB, qC, qD]
+    clothGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        pts.flatMap((p) => [p.x, p.y, p.z]),
+        3,
+      ),
+    )
+    clothGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2))
+    clothGeo.setIndex([0, 1, 2, 0, 2, 3])
+    clothGeo.computeVertexNormals()
+    const clothMesh = mesh(clothGeo, clothMat, 'WindowNet_BallisticCloth')
+    grp.add(clothMesh)
+  }
 
-  // 2) Heavy matte-black tubular/channel steel perimeter frame + hex steel mounting bolts!
+  // 2) Stitched Perimeter Cordura Binding & Anodized Quick-Release Mounting Frame + Stainless Rivet Grommets!
   const loop = [a, b, c, d, a].map((p) => {
-    const q = p.clone().addScaledVector(N, 0.006)
+    const q = p.clone().addScaledVector(N, 0.0065)
     return [q.x, q.y, q.z] as V3
   })
-  grp.add(mesh(bentTube(loop, 0.0085, 0.015, 8, 44), M.satinBlack, 'SteelGrille_Frame'))
+  grp.add(mesh(bentTube(loop, 0.0078, 0.014, 8, 44), M.satinBlack, 'WindowNet_PerimeterTrim'))
 
-  const boltGeo = new THREE.CylinderGeometry(0.0048, 0.0048, 0.005, 6)
+  const boltGeo = new THREE.CylinderGeometry(0.0052, 0.0052, 0.005, 10)
   boltGeo.rotateX(Math.PI / 2)
   const qBolt = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), N)
   for (const [p0, p1, cnt] of [
@@ -461,36 +667,37 @@ export function steelWindowGrille(
   ] as [THREE.Vector3, THREE.Vector3, number][]) {
     for (let k = 0; k <= cnt; k++) {
       const t = (k + 0.5) / (cnt + 1)
-      const bp = p0.clone().lerp(p1, t).addScaledVector(N, 0.013)
-      const bm = mesh(boltGeo, M.bolt, 'SteelGrille_Bolt')
+      const bp = p0.clone().lerp(p1, t).addScaledVector(N, 0.0125)
+      const bm = mesh(boltGeo, M.stainless, 'WindowNet_GrommetRivet')
       bm.position.copy(bp)
       bm.quaternion.copy(qBolt)
       grp.add(bm)
     }
   }
 
-  // 3) 3D Angled Matte-Black Steel Louver Slats + Vertical Welded Security Ribs!
-  const nLouvers = rearWindow ? 6 : 5
-  for (let i = 1; i <= nLouvers; i++) {
-    const v = i / (nLouvers + 1)
-    const pL = a.clone().lerp(d, v).lerp(b.clone().lerp(c, v), 0.03).addScaledVector(N, 0.011)
-    const pR = a.clone().lerp(d, v).lerp(b.clone().lerp(c, v), 0.97).addScaledVector(N, 0.011)
-    const mid = pL.clone().lerp(pR, 0.5).addScaledVector(N, 0.004)
-    const slat = barBetween(pL, pR, 0.022, 0.0055, M.satinBlack)
-    slat.name = 'SteelGrille_LouverSlat'
-    // Slight downward stone-deflecting louver pitch
-    slat.position.copy(mid)
-    grp.add(barBetween(pL, pR, 0.02, 0.005, M.satinBlack))
-    void slat
+  // 3) Flat Woven Nylon FIA Window-Net Webbing Straps (Horizontal & Vertical cross-stitched grid + anodized tension buckles!)
+  const nH = rearWindow ? 5 : 4
+  const nV = rearWindow ? 4 : 3
+  const hintFn = () => N
+  for (let i = 1; i <= nH; i++) {
+    const v = i / (nH + 1)
+    const pL = a.clone().lerp(d, v).lerp(b.clone().lerp(c, v), 0.02).addScaledVector(N, 0.009)
+    const pR = a.clone().lerp(d, v).lerp(b.clone().lerp(c, v), 0.98).addScaledVector(N, 0.009)
+    const pM = pL.clone().lerp(pR, 0.5).addScaledVector(N, 0.002)
+    grp.add(ribbonStrap([pL, pM, pR], 0.026, 0.0045, webMat, hintFn, 'WindowNet_WebbingH'))
   }
-  const nRibs = rearWindow ? 3 : 2
-  for (let j = 1; j <= nRibs; j++) {
-    const u = j / (nRibs + 1)
-    const pBot = a.clone().lerp(b, u).addScaledVector(N, 0.009)
-    const pTop = d.clone().lerp(c, u).addScaledVector(N, 0.009)
-    const rib = cylBetween(pBot, pTop, 0.0055, M.steelPainted, 8)
-    rib.name = 'SteelGrille_VerticalRib'
-    grp.add(rib)
+  for (let j = 1; j <= nV; j++) {
+    const u = j / (nV + 1)
+    const pBot = a.clone().lerp(b, u).addScaledVector(N, 0.0115)
+    const pTop = d.clone().lerp(c, u).addScaledVector(N, 0.0115)
+    const pM = pBot.clone().lerp(pTop, 0.5).addScaledVector(N, 0.002)
+    grp.add(ribbonStrap([pBot, pM, pTop], 0.024, 0.0045, webMat, hintFn, 'WindowNet_WebbingV'))
+
+    // Anodized metal quick-release buckle at top edge of each vertical net strap
+    const buckle = mesh(new THREE.BoxGeometry(0.028, 0.018, 0.008), M.aluminium, 'WindowNet_Buckle')
+    buckle.position.copy(pTop.clone().lerp(pBot, 0.08).addScaledVector(N, 0.003))
+    buckle.quaternion.copy(qBolt)
+    grp.add(buckle)
   }
 
   return grp

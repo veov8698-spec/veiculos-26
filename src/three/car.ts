@@ -19,6 +19,7 @@ import {
   fuelCap,
   headlight,
   hoodPin,
+  ribbonStrap,
   rivetsAlong,
   roundLamp,
   sideMirror,
@@ -28,6 +29,7 @@ import {
   wiper,
   wingElement,
   wingEndplate,
+  wovenCargoStrapMat,
 } from './ext'
 
 export type { WhipPhysicsInput }
@@ -334,7 +336,6 @@ export function buildCar(s: CarSpec): BuiltCar {
   const xBulk = s.desertShape === 'trophyTruck' ? Math.max(rx + T.R + 0.125, s.xd + 0.02) : rx + T.R + 0.125
   let hwCav = 9
   for (let x = xBulk; x <= x0; x += 0.1) hwCav = Math.min(hwCav, m.hw(x) * 0.78)
-  if (s.desertShape === 'dakarT1') hwCav = Math.min(hwCav, 0.61)
 
   // ------------------------------------------------------------ sculpted 3D body loft
   const N = 84
@@ -371,16 +372,13 @@ export function buildCar(s: CarSpec): BuiltCar {
   if (xBulk > s.xd + 0.12 && !isDesert) {
     box(s.xd + 0.08, xBulk + 0.05, s.beltR - 0.14, s.yr + 0.15, -hwRearBay, hwRearBay, cav)
   }
-  // Dedicated CSG Desert Body Cutouts: open Baja Trophy Truck pickup bed OR Dakar T1+ side-pod spare pockets + vented rear deck!
+  // Dedicated CSG Desert Body Cutouts: open Baja Trophy Truck pickup bed OR Dakar T1+ open fastback rear spare & cooling deck!
   const desertBedHW = s.hwMid * 0.68
   if (s.desertShape === 'trophyTruck') {
     box(xR + 0.14, s.xd - 0.06, s.y0R + 0.14, s.tailTop + 0.48, -desertBedHW, desertBedHW, well)
   } else if (s.desertShape === 'dakarT1') {
-    for (const sd of [-1, 1]) {
-      box(-1.06, -0.34, s.y0 + 0.12, s.beltR - 0.01, sd > 0 ? 0.64 : -(s.hwR + 0.35), sd > 0 ? s.hwR + 0.35 : -0.64, well)
-    }
-    const deckHW = s.hwMid * 0.5
-    box(xR + 0.18, s.xd - 0.04, s.tailTop - 0.28, s.tailTop + 0.42, -deckHW, deckHW, well)
+    const deckHW = s.hwMid * 0.56
+    box(xR + 0.16, s.xd - 0.04, s.tailTop - 0.34, s.tailTop + 0.44, -deckHW, deckHW, well)
   }
   // wheel wells
   for (const [wx, ht] of [[fx, halfTrackF], [rx, halfTrackR]] as [number, number][])
@@ -1458,10 +1456,63 @@ export function buildCar(s: CarSpec): BuiltCar {
           wl.position.set(xs0 + 0.04, y - 0.004, sd * (m.surfaceZ(xs0 + 0.04, y) + 0.022))
           trimGrp.add(wl)
         } else {
-          const y = s.y0 - 0.015
-          trimGrp.add(mesh(bentTube([[xs0, y, sd * (s.hwMid + 0.02)], [xs1, y, sd * (s.hwMid + 0.02)]], 0.032, 0.02, 12), M.steelPainted, 'RockSlider'))
-          for (const x of [xs0 + 0.12, (xs0 + xs1) / 2, xs1 - 0.12]) {
-            trimGrp.add(cylBetween(V(x, y, sd * (s.hwMid + 0.02)), V(x, s.y0 + 0.08, sd * (s.hwMid - 0.05)), 0.014, M.steelPainted, 10))
+          // Detailed Integrated Off-Road Nerf Step / Rock Slider (closed inward-swept end rails + aluminum diamond step pad + car-accent inlay + gusseted brackets!)
+          const yStep = s.y0 - 0.012
+          const zIn = s.hwMid - 0.035
+          const zOut = s.hwMid + 0.062
+          const stepLen = Math.max(0.65, xs1 - xs0)
+          const stepMidX = (xs0 + xs1) * 0.5
+          // Continuous closed tubular outer kick-out rub rail sweeping cleanly INTO the rocker sill at both ends (ZERO open cut pipe ends!)
+          trimGrp.add(
+            mesh(
+              bentTube(
+                [
+                  [xs0 - 0.04, yStep + 0.04, sd * (zIn - 0.03)],
+                  [xs0 + 0.04, yStep, sd * zOut],
+                  [xs1 - 0.04, yStep, sd * zOut],
+                  [xs1 + 0.04, yStep + 0.04, sd * (zIn - 0.03)],
+                ],
+                0.021,
+                0.06,
+                12,
+                40,
+              ),
+              M.steelPainted,
+              'RockSlider_OuterRail',
+            ),
+          )
+          // Inner structural sill box beam hugging flush under the door threshold
+          const sillBeam = mesh(new THREE.BoxGeometry(stepLen - 0.06, 0.034, 0.042), M.satinBlack, 'RockSlider_SillBeam')
+          sillBeam.position.set(stepMidX, yStep + 0.01, sd * (zIn + 0.015))
+          trimGrp.add(sillBeam)
+
+          // Anti-slip perforated aluminum diamond-tread foot step deck right beneath the door!
+          const padLen = Math.min(stepLen - 0.2, 1.08)
+          const padW = zOut - zIn - 0.008
+          const padCenterZ = sd * ((zIn + zOut) * 0.5 + 0.004)
+          const stepDeck = mesh(new THREE.BoxGeometry(padLen, 0.012, padW), M.checker, 'RockSlider_AntiSlipDeck')
+          stepDeck.position.set(stepMidX + 0.04, yStep + 0.016, padCenterZ)
+          const stepTrim = mesh(new THREE.BoxGeometry(padLen - 0.04, 0.009, 0.008), M.caliper, 'RockSlider_AccentInlay')
+          stepTrim.position.set(stepMidX + 0.04, yStep + 0.004, sd * (zOut + 0.017))
+          trimGrp.add(stepDeck, stepTrim)
+
+          // Grippy raised anti-slip step cleats + stainless hex step bolts
+          for (let k = -2; k <= 2; k++) {
+            const bx = stepMidX + 0.04 + k * (padLen * 0.19)
+            const cleat = mesh(new THREE.BoxGeometry(0.022, 0.005, padW * 0.72), M.armorPlate, 'Step_GripCleat')
+            cleat.position.set(bx, yStep + 0.024, padCenterZ)
+            const bolt = mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.006, 6), M.stainless, 'Step_Bolt')
+            bolt.position.set(bx, yStep + 0.024, sd * (zOut - 0.015))
+            trimGrp.add(cleat, bolt)
+          }
+
+          // Heavy gusseted steel chassis mounting brackets + rocker bolt plates
+          for (const bx of [xs0 + 0.14, stepMidX, xs1 - 0.14]) {
+            const arm = barBetween(V(bx, yStep, sd * (zOut - 0.01)), V(bx, s.y0 + 0.055, sd * (zIn - 0.04)), 0.036, 0.014, M.steelPainted)
+            arm.name = 'RockSlider_GussetBracket'
+            const flange = mesh(new THREE.BoxGeometry(0.068, 0.042, 0.01), M.aluminiumDark, 'RockSlider_SillFlange')
+            flange.position.set(bx, s.y0 + 0.048, sd * (m.surfaceZ(bx, s.y0 + 0.048) - 0.004))
+            trimGrp.add(arm, flange)
           }
         }
 
@@ -1504,26 +1555,79 @@ export function buildCar(s: CarSpec): BuiltCar {
     }
   }
 
-  // Wheel arch lips + contoured WRC mudflaps tucked 100% flush onto the exact CSG wheel-well lip!
+  // Body-Integrated Sculpted Widebody Fender Flares (flush beveled molding tapering seamlessly into sill/valance — ZERO cut tubes in mid-air!)
   for (const [wx, ht] of [[fx, halfTrackF], [rx, halfTrackR]] as [number, number][])
     for (const sd of [-1, 1] as (-1 | 1)[]) {
-      const pts: THREE.Vector3[] = []
+      const archSamples: { x: number; y: number; zSurf: number; a: number }[] = []
       const hwRef = wx > 0 ? s.hwF : s.hwR
-      for (let i = 0; i <= 44; i++) {
-        const a = lerp(-0.18, Math.PI + 0.18, i / 44)
+      for (let i = 0; i <= 52; i++) {
+        const a = lerp(-0.18, Math.PI + 0.18, i / 52)
         const x = wx + Math.cos(a) * Ra
         const y = T.R + Math.sin(a) * Ra
         const xOrig = x - m.rearDeltaX(x, y, hwRef)
-        if (y < m.bot(xOrig) + 0.035 || y > m.top(xOrig) - 0.03) continue
-        const z = m.surfaceZ(xOrig, y)
-        pts.push(V(x, y, sd * z))
+        if (y < m.bot(xOrig) + 0.028 || y > m.top(xOrig) - 0.028) continue
+        const zSurf = m.surfaceZ(xOrig, y)
+        archSamples.push({ x, y, zSurf, a })
       }
-      if (pts.length > 6) {
-        const lip = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 90, s.flareLip, 8), M.satinBlack, 'Arch_Lip')
+      if (archSamples.length > 6) {
+        const nS = archSamples.length
+        const flareOut = isDesert ? 0.036 : Math.min(0.028, s.flareLip * 0.9)
+        const flareApron = isDesert ? 0.068 : Math.min(0.044, s.flareLip * 1.45)
+        const fPos: number[] = []
+        const fIdx: number[] = []
+        const boltPts: THREE.Vector3[] = []
+        const profCount = 6
+
+        for (let i = 0; i < nS; i++) {
+          const t = i / (nS - 1)
+          const { x, y, zSurf, a } = archSamples[i]
+          const ca = Math.cos(a),
+            sa = Math.sin(a)
+          // Smooth tapered integration into the car body at both lower ends (0 at ends -> 1 across main arch!)
+          const endFade = smoothstep(0.0, 0.14, t) * smoothstep(1.0, 0.86, t)
+          const endTuck = (1 - endFade) * 0.014
+          const outW = flareOut * (0.18 + 0.82 * endFade)
+          const apW = flareApron * (0.28 + 0.72 * endFade)
+
+          // 6-point sculpted OEM trapezoidal widebody fender-flare profile
+          const prof: [number, number][] = [
+            [-0.008, -0.028], // inner wheel-well liner seal
+            [-0.003, outW * 0.84 - endTuck], // sharp lower lip undercut
+            [0.009, outW - endTuck], // muscular outer flare crest
+            [0.026 * (0.3 + 0.7 * endFade), outW * 0.72 - endTuck], // crisp outer bevel face
+            [apW, 0.008 * endFade - endTuck * 0.5], // body-hugging mounting apron
+            [apW + 0.012, -0.006], // seamless flush tuck into painted fender!
+          ]
+          for (let k = 0; k < profCount; k++) {
+            const [dr, dz] = prof[k]
+            fPos.push(x + ca * dr, y + sa * dr, sd * (zSurf + dz))
+          }
+          if (t >= 0.08 && t <= 0.92) {
+            const bR = apW * 0.58
+            const bZ = outW * 0.42 + 0.004
+            boltPts.push(V(x + ca * bR, y + sa * bR, sd * (zSurf + bZ)))
+          }
+        }
+        for (let i = 0; i < nS - 1; i++) {
+          for (let k = 0; k < profCount - 1; k++) {
+            const a0 = i * profCount + k
+            const a1 = (i + 1) * profCount + k
+            const b0 = a0 + 1
+            const b1 = a1 + 1
+            if (sd > 0) fIdx.push(a0, b1, a1, a0, b0, b1)
+            else fIdx.push(a0, a1, b1, a0, b1, b0)
+          }
+        }
+        const fGeo = new THREE.BufferGeometry()
+        fGeo.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3))
+        fGeo.setIndex(fIdx)
+        fGeo.computeVertexNormals()
+        const lip = mesh(fGeo, M.satinBlack, 'Arch_Lip')
         trimGrp.add(lip)
-        if (s.flareLip > 0.02) {
-          const nrmFn = () => V(0, 0.3, sd).normalize()
-          const rv = rivetsAlong(pts.map((p) => p.clone().add(V(0, 0, sd * (s.flareLip * 0.9)))), 22, 0.0075, M.bolt, nrmFn)
+
+        if (s.flareLip > 0.02 && boltPts.length > 4) {
+          const nrmFn = () => V(0, 0.35, sd).normalize()
+          const rv = rivetsAlong(boltPts, 16, 0.0055, M.bolt, nrmFn)
           trimGrp.add(rv)
         }
       }
@@ -2144,18 +2248,33 @@ export function buildCar(s: CarSpec): BuiltCar {
       for (const z of rzs) for (const x of [x1, (x1 + x2) / 2, x2]) trimGrp.add(cylBetween(V(x, roofCrownY(x, Math.abs(z)) - 0.012, z * 0.96), V(x, ry, z), 0.014, M.steelPainted, 8))
     }
     if (s.snorkel) {
-      const px = s.xa + 0.2
+      // Properly routed Safari Ram-Air Snorkel hugging STRICTLY OUTSIDE the A-pillar (never crossing the windshield!)
+      const fxIn = s.xa + 0.24
+      const fyIn = yb(s.xa) - 0.08
+      const fzIn = m.surfaceZ(fxIn, fyIn)
+      const zAOut = zb(s.xa) + 0.055
+      const zTopOut = zt(s.xb) + 0.055
+      const yRoofTop = roofEdgeY(s.xb) + 0.09
       const pts: V3[] = [
-        [px, m.topYatZ(px, 0.78) - 0.03, 0.75],
-        [px, yb(s.xa) + 0.18, zb(s.xa) + 0.06],
-        [s.xa - 0.04, s.yr - 0.02, zt(s.xb) + 0.1],
-        [s.xb - 0.08, s.yr + 0.12, zt(s.xb) + 0.1],
+        [fxIn, fyIn, fzIn - 0.02],
+        [fxIn - 0.02, fyIn + 0.03, fzIn + 0.045],
+        [s.xa - 0.01, yb(s.xa) + 0.04, zAOut],
+        [lerp(s.xa, s.xb, 0.55) - 0.02, lerp(yb(s.xa), yRoofTop, 0.55), lerp(zAOut, zTopOut, 0.55)],
+        [s.xb - 0.03, yRoofTop, zTopOut],
       ]
-      trimGrp.add(mesh(bentTube(pts, 0.04, 0.12, 16), M.plasticTrim, 'Snorkel'))
-      const head = mesh(new THREE.CylinderGeometry(0.07, 0.05, 0.1, 20, 1, true), M.plasticTrim, 'Snorkel_Head')
-      head.rotation.z = Math.PI / 2
-      head.position.set(s.xb, s.yr + 0.12, zt(s.xb) + 0.1)
-      trimGrp.add(head)
+      trimGrp.add(mesh(bentTube(pts, 0.034, 0.09, 14, 36), M.satinBlack, 'Snorkel'))
+      // Bolted fender intake flange + A-pillar stainless clamp bracket
+      const flange = mesh(new THREE.CylinderGeometry(0.052, 0.056, 0.018, 16), M.aluminiumDark, 'Snorkel_FenderFlange')
+      flange.rotation.x = Math.PI / 2
+      flange.position.set(fxIn, fyIn, fzIn + 0.005)
+      const clamp = mesh(new THREE.BoxGeometry(0.028, 0.022, 0.048), M.stainless, 'Snorkel_PillarClamp')
+      clamp.position.set(lerp(s.xa, s.xb, 0.55) - 0.02, lerp(yb(s.xa), yRoofTop, 0.55), lerp(zAOut, zTopOut, 0.55) - 0.024)
+      // Safari forward-facing ram-air intake scoop head with protective mesh grille!
+      const headBox = mesh(new THREE.BoxGeometry(0.11, 0.088, 0.082), M.satinBlack, 'Snorkel_RamHead')
+      headBox.position.set(s.xb + 0.01, yRoofTop + 0.025, zTopOut)
+      const headGrille = mesh(new THREE.BoxGeometry(0.008, 0.068, 0.068), M.meshGrille, 'Snorkel_MeshGrille')
+      headGrille.position.set(s.xb + 0.066, yRoofTop + 0.025, zTopOut)
+      trimGrp.add(flange, clamp, headBox, headGrille)
     }
     if (s.bullBar) {
       const by = s.y0F + 0.25
@@ -2448,7 +2567,6 @@ export function buildCar(s: CarSpec): BuiltCar {
   if (s.desertShape === 'trophyTruck') {
     const bedGrp = new THREE.Group()
     bedGrp.name = 'Desert_TrophyTruck_Bed'
-    const strapMat = s.harnessRed ? M.harnessRed : M.strapYellow
     const bedFloorY = s.y0R + 0.145
     const railZ = desertBedHW - 0.045
     const cabBackX = s.xd - 0.05
@@ -2562,15 +2680,73 @@ export function buildCar(s: CarSpec): BuiltCar {
       }
     }
 
+    // Reusable Zero-Clip 3-Point Flat Woven Ballistic Y-Strap + CNC Hub Spinner + Chrome Ratchets (computed strictly outside tire radius in local space!)
+    const cargoStrapMat = wovenCargoStrapMat(s.livery.a1, '#1a1d24')
+    const addZeroClipSpareStraps = (
+      parentPivot: THREE.Group,
+      rSp: number,
+      hwSp: number,
+      anchorsLocal: [number, THREE.Vector3][],
+      prefix: string,
+    ) => {
+      // CNC Anodized Billet Hub Clamp Plate + Quick-Release Spinner seated cleanly on outer rim center
+      const hubPlate = mesh(new THREE.CylinderGeometry(0.068, 0.074, 0.018, 24), M.aluminiumDark, `${prefix}_HubClamp`)
+      hubPlate.position.set(0, hwSp + 0.008, 0)
+      const hubRing = mesh(new THREE.TorusGeometry(0.052, 0.006, 8, 24), M.chrome, `${prefix}_HubRing`)
+      hubRing.rotation.x = Math.PI / 2
+      hubRing.position.set(0, hwSp + 0.019, 0)
+      const hubSpin = mesh(new THREE.BoxGeometry(0.11, 0.016, 0.024), M.caliper, `${prefix}_SpinnerHandle`)
+      hubSpin.position.set(0, hwSp + 0.025, 0)
+      parentPivot.add(hubPlate, hubRing, hubSpin)
+
+      for (let i = 0; i < anchorsLocal.length; i++) {
+        const [ang, anchorPt] = anchorsLocal[i]
+        const ca = Math.cos(ang),
+          sa = Math.sin(ang)
+        const rClear = rSp + 0.024
+        const p0 = V(ca * 0.052, hwSp + 0.022, sa * 0.052)
+        const p1 = V(ca * (rSp * 0.58), hwSp + 0.028, sa * (rSp * 0.58))
+        const p2 = V(ca * (rSp + 0.014), hwSp + 0.014, sa * (rSp + 0.014))
+        const p3 = V(ca * rClear, 0.01, sa * rClear)
+        const p4 = V(ca * (rSp + 0.02), -hwSp * 0.65, sa * (rSp + 0.02))
+        const pts = [p0, p1, p2, p3, p4, anchorPt]
+        const outFn = (p: THREE.Vector3) => {
+          // Outward hint points +Y on top face and radially outward around tire tread so strap ribbon ALWAYS lies flat against rubber!
+          const rHoriz = Math.hypot(p.x, p.z)
+          return rHoriz > rSp * 0.92 ? V(p.x / (rHoriz || 1), Math.max(0, p.y / (hwSp || 0.1)) * 0.5, p.z / (rHoriz || 1)).normalize() : V(0, 1, 0)
+        }
+        parentPivot.add(ribbonStrap(pts, 0.044, 0.0055, cargoStrapMat, outFn, `${prefix}_Strap_${i}`))
+
+        // 3D Chrome Ratchet Tensioner Buckle resting cleanly on top of each woven strap!
+        const ratch = new THREE.Group()
+        ratch.name = `${prefix}_Ratchet_${i}`
+        const rBody = mesh(new THREE.BoxGeometry(0.072, 0.02, 0.054), M.chrome, 'Ratchet_Body')
+        const rLever = mesh(new THREE.BoxGeometry(0.046, 0.01, 0.056), M.caliper, 'Ratchet_Handle')
+        rLever.position.set(0.012, 0.014, 0)
+        ratch.add(rBody, rLever)
+        ratch.position.copy(p1).add(V(0, 0.01, 0))
+        ratch.rotation.y = -ang
+        parentPivot.add(ratch)
+
+        // Forged steel D-ring tie-down anchor
+        const dRing = mesh(new THREE.TorusGeometry(0.018, 0.0045, 8, 16), M.stainless, `${prefix}_AnchorRing_${i}`)
+        dRing.position.copy(anchorPt)
+        parentPivot.add(dRing)
+      }
+    }
+
     // Exposed Angled 38" Beadlock Spare Tire rising prominently above the open Trophy bed!
     {
+      const spScale = 0.94
+      const rSp = (T.R + 0.008) * spScale
+      const hwSp = T.w * 0.5 * spScale
       const sparePivot = new THREE.Group()
       sparePivot.name = 'Trophy_BedSpare_Assembly'
       const sp = buildWheel(wspec, M, 1)
       sp.name = 'Trophy_BedSpare'
       sp.getObjectByName('Static')!.visible = false
       sp.getObjectByName('BrakeDisc')!.visible = false
-      sp.scale.setScalar(0.94)
+      sp.scale.setScalar(spScale)
       sp.rotation.x = -Math.PI / 2 // outer beadlock rim face points +Y (upward!)
       sparePivot.add(sp)
       const spX = xR + 0.68
@@ -2579,27 +2755,27 @@ export function buildCar(s: CarSpec): BuiltCar {
       sparePivot.rotation.z = -0.44 // front edge dips into bed, rear knobby tread rises proudly over tailgate!
       bedGrp.add(sparePivot)
 
-      // Crossed heavy Baja Y-ratchet tie-down straps anchoring the spare wheel to the cage rails
-      for (const sd of [-1, 1]) {
-        bedGrp.add(
-          mesh(
-            bentTube(
-              [
-                [rx + 0.12, hoopY - 0.05, sd * (railZ - 0.04)],
-                [spX + 0.06, spY + 0.22, sd * 0.16],
-                [spX - 0.18, spY + 0.34, 0],
-                [tailInX + 0.08, s.tailTop + 0.02, -sd * (railZ - 0.06)],
-              ],
-              0.012,
-              0.04,
-              8,
-              28,
-            ),
-            strapMat,
-            `Trophy_SpareStrap_${sd > 0 ? 'R' : 'L'}`,
-          ),
-        )
+      // Convert world cage-rail anchor positions cleanly into sparePivot local coordinates -> ZERO tire clipping!
+      sparePivot.updateMatrixWorld(true)
+      const toLocal = (wx_: number, wy_: number, wz_: number) => {
+        const dx = wx_ - spX,
+          dy = wy_ - spY,
+          dz = wz_
+        const cs = Math.cos(0.44),
+          sn = Math.sin(0.44)
+        return V(dx * cs - dy * sn, dx * sn + dy * cs, dz)
       }
+      addZeroClipSpareStraps(
+        sparePivot,
+        rSp,
+        hwSp,
+        [
+          [0.68, toLocal(rx + 0.12, hoopY - 0.16, railZ - 0.04)],
+          [-0.68, toLocal(rx + 0.12, hoopY - 0.16, -(railZ - 0.04))],
+          [Math.PI, toLocal(tailInX + 0.04, s.tailTop + 0.02, 0)],
+        ],
+        'Trophy_Spare',
+      )
     }
 
     // High-Mounted Baja Rear LED Dust Chase Safety Bar across the upper bed cage hoop
@@ -2631,62 +2807,32 @@ export function buildCar(s: CarSpec): BuiltCar {
   } else if (s.desertShape === 'dakarT1') {
     const dakarGrp = new THREE.Group()
     dakarGrp.name = 'Desert_DakarT1_Kit'
-    const strapMat = s.harnessRed ? M.harnessRed : M.strapYellow
+    const cargoStrapMat = wovenCargoStrapMat(s.livery.a1, '#1a1d24')
 
-    // 1) Exposed Recessed Angled Side-Pod Spare Tires nestled deep behind doors ahead of rear fenders (Ford Raptor T1+ signature!)
+    // 1) Sculpted Dakar T1+ Carbon Side-Pod Cooling Air-Intake Scoops behind doors (clean Dacia Sandrider / Hunter BRX look!)
     for (const sd of [-1, 1] as (-1 | 1)[]) {
-      const podPivot = new THREE.Group()
-      podPivot.name = `Dakar_SideSpare_${sd > 0 ? 'R' : 'L'}`
-      const sp = buildWheel(wspec, M, sd)
-      sp.getObjectByName('Static')!.visible = false
-      sp.getObjectByName('BrakeDisc')!.visible = false
-      sp.scale.setScalar(0.74)
-      podPivot.add(sp)
-      podPivot.position.set(-0.74, 0.84, sd * 0.74)
-      podPivot.rotation.order = 'YXZ'
-      podPivot.rotation.y = sd * 0.22
-      podPivot.rotation.x = -sd * 0.34 // top tilts deeply inward inside the sculpted side pod!
-      dakarGrp.add(podPivot)
+      const scX = -0.68
+      const scY = (s.y0 + s.beltR) * 0.5 + 0.04
+      const scZ = m.surfaceZ(scX, scY)
+      const scoopGrp = new THREE.Group()
+      scoopGrp.name = `Dakar_SidePodIntake_${sd > 0 ? 'R' : 'L'}`
+      scoopGrp.position.set(scX, scY, sd * (scZ - 0.004))
+      scoopGrp.rotation.y = -sd * 0.1
 
-      // Heavy ratchet strap clamping the recessed side-pod spare tire cleanly
-      dakarGrp.add(
-        mesh(
-          bentTube(
-            [
-              [-0.74, 1.15, sd * 0.65],
-              [-0.72, 0.99, sd * 0.84],
-              [-0.76, 0.7, sd * 0.9],
-              [-0.74, 0.56, sd * 0.72],
-            ],
-            0.011,
-            0.04,
-            8,
-            24,
-          ),
-          strapMat,
-          `Dakar_SideSpareStrap_${sd > 0 ? 'R' : 'L'}`,
-        ),
-      )
-
-      // Sculpted Carbon Side-Pod Pocket Frame & Intake Cowl Lip framing the recessed spare wheel!
-      dakarGrp.add(
-        mesh(
-          bentTube(
-            [
-              [-0.35, s.beltR - 0.04, sd * 0.78],
-              [-0.35, s.y0 + 0.15, sd * 0.88],
-              [-1.04, s.y0 + 0.15, sd * 0.94],
-              [-1.04, s.beltR - 0.03, sd * 0.86],
-            ],
-            0.015,
-            0.04,
-            10,
-            32,
-          ),
-          M.carbonGloss,
-          `Dakar_SidePodBezel_${sd > 0 ? 'R' : 'L'}`,
-        ),
-      )
+      // Sleek beveled carbon shroud housing flush against rear quarter flank
+      const shFrame = mesh(new THREE.BoxGeometry(0.46, 0.24, 0.055), M.carbonGloss, 'SidePod_CarbonShroud')
+      shFrame.position.set(0, 0, sd * 0.018)
+      const shGrille = mesh(new THREE.BoxGeometry(0.014, 0.195, 0.044), M.meshGrille, 'SidePod_IntakeMesh')
+      shGrille.position.set(0.225, 0, sd * 0.022)
+      const shAccent = mesh(new THREE.BoxGeometry(0.42, 0.012, 0.01), M.caliper, 'SidePod_AccentStrip')
+      shAccent.position.set(-0.01, -0.105, sd * 0.046)
+      scoopGrp.add(shFrame, shGrille, shAccent)
+      for (const vy of [-0.055, 0, 0.055]) {
+        const vane = mesh(new THREE.BoxGeometry(0.18, 0.009, 0.048), M.satinBlack, 'SidePod_GuideVane')
+        vane.position.set(0.13, vy, sd * 0.022)
+        scoopGrp.add(vane)
+      }
+      dakarGrp.add(scoopGrp)
     }
 
     // 2) Seamless Sculpted Painted Flying-Buttress Rear Haunches with Integrated Trailing Crest (Photos 2 & 3!)
@@ -2705,7 +2851,7 @@ export function buildCar(s: CarSpec): BuiltCar {
         // Outer & inner Z boundaries of the sculpted painted buttress sail tapering cleanly into body skin
         const zOutAbs = lerp(zTailFlush, zt(s.xc) + 0.015, Math.pow(t, 0.86))
         const thickZ = lerp(0.15, 0.11, t)
-        const zInAbs = Math.max(0.36, zOutAbs - thickZ)
+        const zInAbs = Math.max(0.46, zOutAbs - thickZ)
         // Integrated subtle trailing Dakar duck-kick right at t = 0..0.18!
         const kick = 0.055 * Math.exp(-Math.pow(t / 0.16, 2))
         const yTopB = lerp(s.tailTop + 0.15, roofEdgeY(s.xc) + 0.005, Math.pow(t, 0.8)) + 0.025 * Math.sin(Math.PI * t) + kick
@@ -2739,45 +2885,111 @@ export function buildCar(s: CarSpec): BuiltCar {
       dakarGrp.add(rfMesh)
     }
 
-    // 3) Open Recessed Rear Center Cooling Deck + Dual Electric Cooling Fans + Chromoly Frame Rails + Rear Chase LED Bar!
+    // 3) Open Recessed Rear Fastback Cooling Deck + FULL-SIZE 37" Beadlock Spare Wheel in Chromoly Cradle + Zero-Clip Woven Y-Straps!
     {
-      const deckX = (xR + 0.22 + (s.xd - 0.08)) * 0.5
-      const deckL = Math.max(0.65, s.xd - 0.1 - (xR + 0.22))
-      const deckY = s.tailTop - 0.18
-      const deckTray = mesh(new THREE.BoxGeometry(deckL, 0.018, s.hwMid * 0.94), M.meshGrille, 'Dakar_RearCoolingDeck')
+      const deckX = (xR + 0.2 + (s.xd - 0.06)) * 0.5
+      const deckL = Math.max(0.75, s.xd - 0.08 - (xR + 0.2))
+      const deckY = s.tailTop - 0.28
+      const deckTray = mesh(new THREE.BoxGeometry(deckL, 0.018, s.hwMid * 1.04), M.meshGrille, 'Dakar_RearCoolingDeck')
       deckTray.position.set(deckX, deckY, 0)
-      deckTray.rotation.z = -0.14
+      deckTray.rotation.z = -0.12
       dakarGrp.add(deckTray)
-      for (const fz of [-0.21, 0.21]) {
-        const ring = mesh(new THREE.TorusGeometry(0.16, 0.016, 10, 24), M.satinBlack, 'Dakar_RearFanShroud')
+      for (const fz of [-0.22, 0.22]) {
+        const ring = mesh(new THREE.TorusGeometry(0.15, 0.014, 10, 24), M.satinBlack, 'Dakar_RearFanShroud')
         ring.rotation.x = Math.PI / 2
-        ring.rotation.y = -0.14
-        ring.position.set(deckX, deckY + 0.02, fz)
-        const hub = mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.024, 14), M.aluminiumDark, 'Dakar_RearFanHub')
-        hub.position.set(deckX, deckY + 0.02, fz)
+        ring.rotation.y = -0.12
+        ring.position.set(deckX + 0.16, deckY + 0.04, fz)
+        const hub = mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.022, 14), M.aluminiumDark, 'Dakar_RearFanHub')
+        hub.position.set(deckX + 0.16, deckY + 0.04, fz)
         dakarGrp.add(ring, hub)
       }
-      // Louvered dark aero vents across the open rear cooling bay
-      for (let i = 0; i < 4; i++) {
-        const lvX = lerp(s.xd - 0.18, xR + 0.34, i / 3)
-        const lvY = lerp(s.tailTop - 0.02, s.tailTop - 0.16, i / 3)
-        const lvBar = mesh(new THREE.BoxGeometry(0.055, 0.012, s.hwMid * 0.88), M.satinBlack, 'Dakar_RearLouver')
-        lvBar.position.set(lvX, lvY, 0)
-        lvBar.rotation.z = -0.34
-        dakarGrp.add(lvBar)
-      }
-      // Chromoly structural diagonals inside the open rear deck
+      // Chromoly structural fastback spare-cradle rails inside the open rear bay
+      const crZ = 0.45
       for (const sd of [-1, 1]) {
-        dakarGrp.add(cylBetween(V(s.xd - 0.08, s.tailTop - 0.04, sd * 0.38), V(xR + 0.24, s.tailTop - 0.18, sd * 0.42), 0.018, M.cage, 10))
+        dakarGrp.add(cylBetween(V(s.xd - 0.06, s.tailTop + 0.06, sd * crZ), V(xR + 0.2, s.tailTop - 0.16, sd * crZ), 0.019, M.cage, 10))
       }
-      // High-mounted Dakar Rear LED Dust Chase Bar bridging between the flying buttresses
-      const cbX = xR + 0.18
-      const cbY = s.tailTop + 0.11
-      const cbBar = mesh(new THREE.BoxGeometry(0.04, 0.036, 0.68), M.glossBlack, 'Desert_RearChaseBar')
+      dakarGrp.add(cylBetween(V(s.xd - 0.08, s.tailTop + 0.05, -crZ), V(s.xd - 0.08, s.tailTop + 0.05, crZ), 0.018, M.cage, 10))
+      dakarGrp.add(cylBetween(V(xR + 0.2, s.tailTop - 0.16, -crZ), V(xR + 0.2, s.tailTop - 0.16, crZ), 0.018, M.cage, 10))
+
+      // FULL-SIZE (0.95x, matching 37" road wheels!) Beadlock Spare Wheel nestled cleanly inside the fastback bay!
+      const spScale = 0.95
+      const rSp = (T.R + 0.008) * spScale
+      const hwSp = T.w * 0.5 * spScale
+      const tiltAng = -0.34
+      const spX = xR + 0.64
+      const spY = s.tailTop - 0.01
+      const sparePivot = new THREE.Group()
+      sparePivot.name = 'Dakar_RearDeckSpare_Assembly'
+      const sp = buildWheel(wspec, M, 1)
+      sp.name = 'Dakar_RearDeckSpare'
+      sp.getObjectByName('Static')!.visible = false
+      sp.getObjectByName('BrakeDisc')!.visible = false
+      sp.scale.setScalar(spScale)
+      sp.rotation.x = -Math.PI / 2 // outer beadlock rim face points +Y (upward!)
+      sparePivot.add(sp)
+      sparePivot.position.set(spX, spY, 0)
+      sparePivot.rotation.z = tiltAng
+      dakarGrp.add(sparePivot)
+
+      // Zero-Clip Flat Woven Ballistic Nylon 3-Point Y-Strap + CNC Hub Spinner + Chrome Ratchets!
+      const hubPlate = mesh(new THREE.CylinderGeometry(0.068, 0.074, 0.018, 24), M.aluminiumDark, 'DakarSpare_HubClamp')
+      hubPlate.position.set(0, hwSp + 0.008, 0)
+      const hubRing = mesh(new THREE.TorusGeometry(0.052, 0.006, 8, 24), M.chrome, 'DakarSpare_HubRing')
+      hubRing.rotation.x = Math.PI / 2
+      hubRing.position.set(0, hwSp + 0.019, 0)
+      const hubSpin = mesh(new THREE.BoxGeometry(0.11, 0.016, 0.024), M.caliper, 'DakarSpare_SpinnerHandle')
+      hubSpin.position.set(0, hwSp + 0.025, 0)
+      sparePivot.add(hubPlate, hubRing, hubSpin)
+
+      const toLocalD = (wx_: number, wy_: number, wz_: number) => {
+        const dx = wx_ - spX,
+          dy = wy_ - spY
+        const cs = Math.cos(-tiltAng),
+          sn = Math.sin(-tiltAng)
+        return V(dx * cs - dy * sn, dx * sn + dy * cs, wz_)
+      }
+      const dakarAnchors: [number, THREE.Vector3][] = [
+        [0.65, toLocalD(s.xd - 0.08, s.tailTop + 0.05, crZ - 0.04)],
+        [-0.65, toLocalD(s.xd - 0.08, s.tailTop + 0.05, -(crZ - 0.04))],
+        [Math.PI, toLocalD(xR + 0.2, s.tailTop - 0.16, 0)],
+      ]
+      for (let i = 0; i < dakarAnchors.length; i++) {
+        const [ang, anchorPt] = dakarAnchors[i]
+        const ca = Math.cos(ang),
+          sa = Math.sin(ang)
+        const rClear = rSp + 0.024
+        const p0 = V(ca * 0.052, hwSp + 0.022, sa * 0.052)
+        const p1 = V(ca * (rSp * 0.58), hwSp + 0.028, sa * (rSp * 0.58))
+        const p2 = V(ca * (rSp + 0.014), hwSp + 0.014, sa * (rSp + 0.014))
+        const p3 = V(ca * rClear, 0.01, sa * rClear)
+        const p4 = V(ca * (rSp + 0.02), -hwSp * 0.65, sa * (rSp + 0.02))
+        const outFn = (p: THREE.Vector3) => {
+          const rHoriz = Math.hypot(p.x, p.z)
+          return rHoriz > rSp * 0.92 ? V(p.x / (rHoriz || 1), Math.max(0, p.y / (hwSp || 0.1)) * 0.5, p.z / (rHoriz || 1)).normalize() : V(0, 1, 0)
+        }
+        sparePivot.add(ribbonStrap([p0, p1, p2, p3, p4, anchorPt], 0.044, 0.0055, cargoStrapMat, outFn, `DakarSpare_Strap_${i}`))
+        const ratch = new THREE.Group()
+        ratch.name = `DakarSpare_Ratchet_${i}`
+        const rBody = mesh(new THREE.BoxGeometry(0.072, 0.02, 0.054), M.chrome, 'Ratchet_Body')
+        const rLever = mesh(new THREE.BoxGeometry(0.046, 0.01, 0.056), M.caliper, 'Ratchet_Handle')
+        rLever.position.set(0.012, 0.014, 0)
+        ratch.add(rBody, rLever)
+        ratch.position.copy(p1).add(V(0, 0.01, 0))
+        ratch.rotation.y = -ang
+        sparePivot.add(ratch)
+        const dRing = mesh(new THREE.TorusGeometry(0.018, 0.0045, 8, 16), M.stainless, `DakarSpare_AnchorRing_${i}`)
+        dRing.position.copy(anchorPt)
+        sparePivot.add(dRing)
+      }
+
+      // High-mounted Dakar FIA Rear LED Dust Chase Bar on rear roof trailing crest (100% clear of the full-size spare!)
+      const cbX = s.xc + 0.02
+      const cbY = roofEdgeY(s.xc) + 0.032
+      const cbBar = mesh(new THREE.BoxGeometry(0.04, 0.034, 0.62), M.glossBlack, 'Desert_RearChaseBar')
       cbBar.position.set(cbX, cbY, 0)
       dakarGrp.add(cbBar)
-      for (const [cz, mat] of [[-0.25, M.ledAmber], [-0.12, brakeMat], [0, reverseMat], [0.12, brakeMat], [0.25, M.ledAmber]] as [number, THREE.Material][]) {
-        const seg = mesh(new THREE.BoxGeometry(0.012, 0.022, 0.1), mat, 'ChaseBar_LED')
+      for (const [cz, mat] of [[-0.22, M.ledAmber], [-0.11, brakeMat], [0, reverseMat], [0.11, brakeMat], [0.22, M.ledAmber]] as [number, THREE.Material][]) {
+        const seg = mesh(new THREE.BoxGeometry(0.012, 0.02, 0.092), mat, 'ChaseBar_LED')
         seg.position.set(cbX - 0.02, cbY, cz)
         dakarGrp.add(seg)
       }
