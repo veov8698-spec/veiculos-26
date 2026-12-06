@@ -5,6 +5,10 @@ import { SILHOUETTES, type SilhouetteId } from './silhouettes'
 import wrapBullUrl from './assets/wrap_bull.jpg'
 import wrapPumaUrl from './assets/wrap_puma.jpg'
 import wrapWolfUrl from './assets/wrap_wolf.jpg'
+import wrapCrimsonUrl from './assets/wrap_crimson.jpg'
+import wrapVioletUrl from './assets/wrap_violet.jpg'
+import wrapCobaltUrl from './assets/wrap_cobalt.jpg'
+import wrapToxicUrl from './assets/wrap_toxic.jpg'
 
 export interface Livery {
   base: string
@@ -31,16 +35,30 @@ export interface LiveryCtx {
 const H = 1.6
 const ZR = 1.25
 
-const wrapImgs: Record<'bull' | 'puma' | 'wolf', HTMLImageElement | null> = {
+type WrapKey = 'bull' | 'puma' | 'wolf' | 'crimson' | 'violet' | 'cobalt' | 'toxic'
+const WRAP_URLS: Record<WrapKey, string> = {
+  bull: wrapBullUrl,
+  puma: wrapPumaUrl,
+  wolf: wrapWolfUrl,
+  crimson: wrapCrimsonUrl,
+  violet: wrapVioletUrl,
+  cobalt: wrapCobaltUrl,
+  toxic: wrapToxicUrl,
+}
+const wrapImgs: Record<WrapKey, HTMLImageElement | null> = {
   bull: null,
   puma: null,
   wolf: null,
+  crimson: null,
+  violet: null,
+  cobalt: null,
+  toxic: null,
 }
 let preloadPromise: Promise<void> | null = null
 
 export function preloadWrapArts(): Promise<void> {
   if (preloadPromise) return preloadPromise
-  const loadOne = (key: 'bull' | 'puma' | 'wolf', url: string) =>
+  const loadOne = (key: WrapKey, url: string) =>
     new Promise<void>((resolve) => {
       const img = new Image()
       img.onload = () => {
@@ -50,11 +68,7 @@ export function preloadWrapArts(): Promise<void> {
       img.onerror = () => resolve()
       img.src = url
     })
-  preloadPromise = Promise.all([
-    loadOne('bull', wrapBullUrl),
-    loadOne('puma', wrapPumaUrl),
-    loadOne('wolf', wrapWolfUrl),
-  ]).then(() => undefined)
+  preloadPromise = Promise.all((Object.keys(WRAP_URLS) as WrapKey[]).map((k) => loadOne(k, WRAP_URLS[k]))).then(() => undefined)
   return preloadPromise
 }
 
@@ -100,7 +114,7 @@ function drawSilhouette(
 }
 
 /** Picks Nano Banana AI wrap art + CSS filter per car pattern so all 10 vehicles get bespoke AI wrap artwork */
-function getArtConfig(pattern: number): { key: 'bull' | 'puma' | 'wolf'; filter: string; alpha: number; cropHalf?: boolean; skipExtraSil?: boolean } {
+function getArtConfig(pattern: number): { key: WrapKey; filter: string; alpha: number; cropHalf?: boolean; skipExtraSil?: boolean } {
   switch (pattern) {
     case 0: // Hatch — Raging Bull AI Artwork directly!
       return { key: 'bull', filter: 'contrast(1.08) saturate(1.15)', alpha: 1.0, skipExtraSil: true }
@@ -120,6 +134,14 @@ function getArtConfig(pattern: number): { key: 'bull' | 'puma' | 'wolf'; filter:
       return { key: 'puma', filter: 'contrast(1.08) saturate(1.15)', alpha: 0.96 }
     case 8: // Mountain — Alpine Emerald Storm + Bighorn Ram
       return { key: 'puma', filter: 'hue-rotate(255deg) saturate(0.95) brightness(0.8)', alpha: 0.62 }
+    case 10: // Crimson Reaper — black & blood-red lightning
+      return { key: 'crimson', filter: 'contrast(1.1) saturate(1.1)', alpha: 1.0 }
+    case 11: // Nightshade Viper — purple / blue on black
+      return { key: 'violet', filter: 'contrast(1.1) saturate(1.15)', alpha: 1.0 }
+    case 12: // Blue Thunder — cobalt blue on black
+      return { key: 'cobalt', filter: 'contrast(1.08) saturate(1.1)', alpha: 1.0 }
+    case 13: // Toxic Mamba — emerald / mint on black
+      return { key: 'toxic', filter: 'contrast(1.08) saturate(1.1)', alpha: 1.0 }
     default: // Prototype — Cyber Dragon Hyper-Neon Wrap
       return { key: 'puma', filter: 'hue-rotate(20deg) saturate(1.35) contrast(1.12)', alpha: 0.92 }
   }
@@ -263,7 +285,28 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     t.fill()
   }
   // Matte carbon/black anti-glare hood center wedge + silhouette crest
-  tpoly([[f - 1.28, -0.64], [f - 0.18, -0.48], [f - 0.18, 0.48], [f - 1.28, 0.64]], 'rgba(12,14,18,0.88)')
+  {
+    // gradient wedge (fades out at the edges, lets the wrap art breathe through) + accent pin-stripes instead of a flat slab
+    const gx0 = tx(f - 1.28),
+      gx1 = tx(f - 0.18)
+    const grd = t.createLinearGradient(gx0, 0, gx1, 0)
+    grd.addColorStop(0, 'rgba(8,9,12,0.0)')
+    grd.addColorStop(0.18, 'rgba(8,9,12,0.62)')
+    grd.addColorStop(1, 'rgba(8,9,12,0.78)')
+    tpoly([[f - 1.28, -0.64], [f - 0.18, -0.48], [f - 0.18, 0.48], [f - 1.28, 0.64]], grd as unknown as string)
+    t.lineWidth = 0.012 * tpm
+    for (const [col, k] of [[l.a1, 1], [l.a2, 0.78]] as [string, number][]) {
+      t.strokeStyle = col
+      t.globalAlpha = 0.85
+      for (const sg of [-1, 1]) {
+        t.beginPath()
+        t.moveTo(tx(f - 1.28), tz(sg * 0.64 * k))
+        t.lineTo(tx(f - 0.18), tz(sg * 0.48 * k))
+        t.stroke()
+      }
+      t.globalAlpha = 1
+    }
+  }
   drawSilhouette(t, l.silhouette, tx(f - 0.72), tz(0), 0.68 * tpm, silCol, '#ffffff', false, 0, 0.96)
 
   // Roof FIA number square

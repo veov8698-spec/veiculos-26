@@ -132,7 +132,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0b0c0e] text-zinc-200 overflow-hidden" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+    <div className="h-screen w-screen flex flex-col bg-[#0b0c0e] text-zinc-200 overflow-hidden select-none" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
       {/* header */}
       <header className="flex items-center gap-3 px-4 h-14 border-b border-white/10 bg-[#101114] shrink-0">
         <button className="lg:hidden px-2 py-1 border border-white/15 rounded text-sm" onClick={() => setMenu(!menu)}>
@@ -142,7 +142,7 @@ export default function App() {
           <div className="text-lg font-black tracking-tight">
             <span className="text-amber-400">RALLY</span>·FORGE
           </div>
-          <div className="hidden md:block text-xs text-zinc-500">WRC Rally1 · 10 veículos 3D · Nano Banana Art · Modo Pilotagem</div>
+          <div className="hidden md:block text-xs text-zinc-500">WRC Rally1 · {SPECS.length} veículos 3D · Nano Banana Art · Modo Pilotagem</div>
         </div>
 
         <button
@@ -175,7 +175,7 @@ export default function App() {
       <div className="flex flex-1 min-h-0 relative">
         {/* vehicle list */}
         <aside className={`${menu ? 'absolute z-30 inset-y-0 left-0' : 'hidden'} lg:static lg:flex w-64 shrink-0 flex-col border-r border-white/10 bg-[#0e0f12] overflow-y-auto`}>
-          <div className="px-4 py-3 text-[11px] uppercase tracking-widest text-zinc-500">Veículos (10)</div>
+          <div className="px-4 py-3 text-[11px] uppercase tracking-widest text-zinc-500">Veículos ({SPECS.length})</div>
           {SPECS.map((s, i) => (
             <button
               key={s.id}
@@ -198,7 +198,7 @@ export default function App() {
             <div ref={host} className="absolute inset-0" />
             <div className="absolute left-4 top-4 pointer-events-none bg-black/50 backdrop-blur-sm px-3.5 py-2.5 rounded-xl border border-white/10 max-w-sm">
               <div className="text-[11px] uppercase tracking-widest text-amber-400">
-                Modelo {String(idx + 1).padStart(2, '0')} / 10 {driving ? '· MODO PILOTAGEM ATIVO' : ''}
+                Modelo {String(idx + 1).padStart(2, '0')} / {SPECS.length} {driving ? '· MODO PILOTAGEM ATIVO' : ''}
               </div>
               <div className="text-xl font-black text-white">{spec.name}</div>
               <div className="text-xs text-zinc-200/90 mt-0.5 leading-snug">{spec.desc}</div>
@@ -310,8 +310,8 @@ export default function App() {
                     </div>
                     <DrivePadBtn code="KeyD" label="D ▶" viewer={viewer} />
                     <div className="ml-2 flex flex-col gap-1.5">
-                      <DrivePadBtn code="ShiftLeft" label="⚡ BOOST (Shift)" viewer={viewer} wide />
-                      <DrivePadBtn code="Space" label="🔥 DRIFT (Espaço)" viewer={viewer} wide />
+                      <DrivePadBtn code="ShiftLeft" label="🔥 NITRO / ALS (Shift)" viewer={viewer} wide />
+                      <DrivePadBtn code="Space" label="💨 DRIFT (Espaço)" viewer={viewer} wide />
                     </div>
                   </div>
                   <div className="text-[11px] text-zinc-300/90 bg-black/60 px-2.5 py-1 rounded border border-white/10 backdrop-blur">

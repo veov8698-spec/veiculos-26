@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { brushedTex, fabricTex, filmWrinkleTex, floorMatTex, imgTex, lampOpticsTex, leatherTex, meshTex, microTex, noiseTex, perforatedTex, suedeTex, treadPlateTex } from './tex'
+import { brushedTex, fabricTex, filmWrinkleTex, floorMatTex, imgTex, lampOpticsTex, leatherTex, meshTex, microTex, noiseTex, perforatedTex, scuffTex, suedeTex, treadPlateTex } from './tex'
 import carbonC from './assets/carbon_c.jpg'
 import carbonN from './assets/carbon_n.jpg'
 import carbonR from './assets/carbon_r.jpg'
@@ -40,6 +40,10 @@ const polymerSet = (rep: number) => ({
 export interface PaintOpts {
   /** wheel-centre x (front, rear), tyre radius, arch radius — used for arch mud spray */
   wheels?: { fx: number; rx: number; R: number; Ra: number }
+  /** bonnet panel outline in car space: rear edge x0, front edge x1, half-width z — drawn as a flush panel gap */
+  hood?: { x0: number; x1: number; z: number }
+  /** 0..1 amount of paint wear (scratches on the underside / rear, stone chips, sun-fade, abrasion) */
+  wear?: number
 }
 
 export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, po: PaintOpts = {}) {
@@ -55,15 +59,17 @@ export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, 
     uWh: { value: new THREE.Vector4(wh.fx, wh.rx, wh.R, wh.Ra) },
     uFlake: { value: flake },
     uCarInv: { value: new THREE.Matrix4() },
+    uHood: { value: new THREE.Vector4(po.hood?.x0 ?? 0, po.hood?.x1 ?? 0, po.hood?.z ?? 0, po.hood ? 1 : 0) },
+    uWear: { value: po.wear ?? 0.6 },
   }
-  // Solid-colour automotive paint: dielectric base (metalness driven only by sparse flake), low-gloss base layer
-  // under a smooth clear coat. Orange-peel lives in the clear-coat normal, not in the base.
+  // Multi-layer showroom automotive basecoat + mirror liquid clearcoat (zero chalky plastic haze!)
   const m = new THREE.MeshPhysicalMaterial({
     color: baseColor,
-    metalness: 0.06,
-    roughness: 0.34,
+    metalness: 0.15,
+    roughness: 0.22,
     clearcoat: 1,
-    clearcoatRoughness: 0.022,
+    clearcoatRoughness: 0.012,
+    ior: 1.56,
     envMapIntensity: 1.55,
     specularIntensity: 1.0,
   })
@@ -82,8 +88,26 @@ export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, 
         `#include <common>
 uniform sampler2D uSide; uniform sampler2D uSideL; uniform sampler2D uTop; uniform sampler2D uFront;
 uniform vec4 uBox; uniform float uDirt; uniform float uWet; uniform vec4 uWh; uniform float uFlake;
+uniform vec4 uHood; uniform float uWear;
 varying vec3 vWPos; varying vec3 vWNrm;
 float gDirt; float gDrop; float gNz; float gFlake; float gScr; float gMark; float gDust;
+float gScratch; float gAbr; float gChip; float gSun; float gHaze; float gGap;
+float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+// one layer of randomly oriented, tapered hairline scratches (one short scratch per cell, never crossing the cell border)
+float scr(vec2 p, float scale, float thick, float dens, float fpw){
+  vec2 q=p*scale; vec2 id=floor(q); vec2 f=fract(q)-0.5;
+  if(h21(id+19.3)>dens) return 0.0;
+  float a=h21(id)*3.14159;
+  vec2 dir=vec2(cos(a),sin(a));
+  vec2 off=(vec2(h21(id+7.7),h21(id+3.1))-0.5)*0.24;
+  vec2 d=f-off;
+  float along=dot(d,dir); float across=dot(d,vec2(-dir.y,dir.x));
+  float len=0.12+0.1*h21(id+11.1);
+  float w=max(thick,fpw)*scale;
+  float cover=min(1.0,thick/max(fpw,1e-5));
+  float taper=1.0-smoothstep(len*0.35,len,abs(along));
+  return (1.0-smoothstep(w*0.3,w,abs(across)))*taper*cover;
+}
 float h31(vec3 p){ p=fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float vn(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
  return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
@@ -112,10 +136,12 @@ float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a
   gDirt = uDirt * clamp(smoothstep(0.98, 0.12, hh + (nz-0.5)*0.7), 0.0, 1.0);
   // mud spray around / behind each wheel arch
   float archM = 0.0;
+  float archAO = 0.0;
   for (int i = 0; i < 2; i++) {
     float wx = i == 0 ? uWh.x : uWh.y;
     vec2 d = vec2(vWPos.x - wx, vWPos.y - uWh.z);
     float dist = length(d);
+    archAO = max(archAO, smoothstep(uWh.w + 0.16, uWh.w + 0.01, dist));
     float behind = smoothstep(0.3, -0.6, d.x / uWh.w);
     archM = max(archM, smoothstep(uWh.w + 0.36*(0.35+behind), uWh.w + 0.015, dist + (nz-0.5)*0.28));
   }
@@ -125,15 +151,56 @@ float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a
   gDirt = clamp(max(gDirt, archM), 0.0, 1.0);
   float splat = smoothstep(0.76, 0.86, vn(vWPos*46.0)*0.6 + vn(vWPos*140.0)*0.4) * uDirt * smoothstep(1.1,0.2,hh) * (0.5 + 0.5*vn(vWPos*7.0));
   gDirt = clamp(gDirt + splat*0.75, 0.0, 1.0);
-  // fine dust on horizontal panels
-  gDust = smoothstep(0.55, 0.96, wn.y) * (0.06 + uDirt*0.30) * (0.45 + gNz);
+  // fine dust on horizontal panels ONLY when car actually has stage dirt (eliminates grey chalk haze on clean cars!)
+  gDust = smoothstep(0.55, 0.96, wn.y) * (uDirt * 0.42) * (0.45 + gNz);
   vec3 dustCol = mix(vec3(0.46,0.42,0.35), vec3(0.62,0.57,0.48), nz);
-  diffuseColor.rgb = mix(diffuseColor.rgb, dustCol, clamp(gDust,0.0,0.55));
+  diffuseColor.rgb = mix(diffuseColor.rgb, dustCol, clamp(gDust,0.0,0.48));
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.12,0.085,0.05), vec3(0.27,0.205,0.135), nz), smoothstep(0.0,0.35,gDirt)*0.94);
   // mineral water marks running down side panels
   float stk = vn(vec3(vWPos.x*38.0, vWPos.y*1.8, vWPos.z*38.0));
-  gMark = smoothstep(0.72, 0.9, stk) * (1.0 - abs(wn.y)) * (1.0 - gDirt) * (0.35 + 0.3*uDirt + 0.3*gNz);
-  diffuseColor.rgb *= 1.0 - 0.035*gMark;
+  gMark = smoothstep(0.72, 0.9, stk) * (1.0 - abs(wn.y)) * (1.0 - gDirt) * (0.18 + 0.35*uDirt);
+  diffuseColor.rgb *= 1.0 - 0.025*gMark;
+
+  // ---------- paint wear: subtle realistic stage wear + deep exterior cavity ambient occlusion ----------
+  float ffp = length(fwidth(vWPos));
+  float yy = vWPos.y;
+  float mLow = smoothstep(0.56, 0.08, yy);
+  float mRear = smoothstep(-0.25, -0.75, wn.x) * smoothstep(1.05, 0.25, yy);
+  float mFront = smoothstep(0.25, 0.75, wn.x) * smoothstep(0.9, 0.3, yy);
+  float mPatch = smoothstep(0.55, 0.85, fbm(vWPos*1.7 + 11.0));
+  float wd = uWear * (0.35 + 0.65 * clamp(uDirt * 2.2, 0.0, 1.0));
+  float dens = (0.03 + 0.48*mLow + 0.35*mRear + 0.10*mFront + 0.22*mPatch*(0.4 + mLow)) * wd;
+  vec2 pp = (abs(wn.z) >= abs(wn.y) && abs(wn.z) >= abs(wn.x)) ? vWPos.xy + vec2(sign(vWPos.z)*17.3, 3.0)
+          : (abs(wn.y) >= abs(wn.x) ? vWPos.xz + vec2(7.0, 29.0) : vWPos.zy + vec2(41.0, 11.0));
+  float sc1 = scr(pp, 1.7, 0.0042, dens*0.42, ffp);
+  float sc2 = scr(pp + 3.3, 4.6, 0.0030, dens*0.65, ffp);
+  float sc3 = scr(pp + 9.1, 13.0, 0.0020, dens*0.75, ffp) * 0.85;
+  gScratch = clamp(max(max(sc1, sc2), sc3), 0.0, 1.0);
+  float abN = smoothstep(0.54, 0.80, fbm(vWPos*vec3(5.0, 30.0, 5.0) + 2.0));
+  gAbr = abN * (smoothstep(0.28, 0.05, yy)*0.85 + mRear*smoothstep(0.38, 0.12, yy)*0.55) * wd;
+  gChip = smoothstep(0.81, 0.85, vn(vWPos*210.0)) * (mFront*0.85 + mLow*0.75) * wd * (1.0 - smoothstep(0.003, 0.01, ffp));
+  gSun = 0.0;
+  gHaze = smoothstep(0.55, 0.88, fbm(vWPos*3.0 + 21.0)) * wd * 0.35;
+  float lumW = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+  vec3 exposed = mix(vec3(0.58, 0.60, 0.64), vec3(0.18, 0.19, 0.21), smoothstep(0.25, 0.6, lumW));
+  float dmgK = 1.0 - gDirt*0.6;
+  diffuseColor.rgb = mix(diffuseColor.rgb, exposed, gScratch*0.52*dmgK);
+  diffuseColor.rgb = mix(diffuseColor.rgb, exposed*0.7, gAbr*0.18*dmgK);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.12, 0.13), gChip*0.8);
+  // Deep physical body self-occlusion: grounds lower sills, wheel-arch wells, downward undercuts & panel creases!
+  float sillAO = mix(0.54, 1.0, smoothstep(0.04, 0.48, yy));
+  float undercutAO = mix(0.58, 1.0, smoothstep(-0.72, 0.18, wn.y));
+  diffuseColor.rgb *= sillAO * undercutAO * (1.0 - 0.44 * archAO);
+
+  // bonnet shut-line: painted flush into the panel (no floating geometry)
+  gGap = 0.0;
+  if (uHood.w > 0.5 && wn.y > 0.3) {
+    float inZ = step(abs(vWPos.z), uHood.z + 0.012);
+    float inX = step(uHood.x - 0.012, vWPos.x) * step(vWPos.x, uHood.y + 0.012);
+    float dE = min(inZ > 0.5 ? min(abs(vWPos.x - uHood.x), abs(vWPos.x - uHood.y)) : 9.0, inX > 0.5 ? abs(abs(vWPos.z) - uHood.z) : 9.0);
+    gGap = 1.0 - smoothstep(0.0013, 0.0013 + max(ffp*1.4, 0.0007), dE);
+    diffuseColor.rgb *= 1.0 - 0.88*gGap;
+  }
   // micro-scratches (swirl-like, footprint faded to avoid aliasing)
   float sf = 1.0 - smoothstep(0.0012, 0.0035, fp);
   float s1 = smoothstep(0.88, 0.97, vn(vec3(vWPos.x*420.0, vWPos.y*14.0, vWPos.z*14.0)));
@@ -150,6 +217,8 @@ float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
 roughnessFactor = clamp(roughnessFactor + (gNz-0.5)*0.09 + gMark*0.1, 0.05, 1.0);
+roughnessFactor = clamp(roughnessFactor + gSun*0.12 + gHaze*0.03, 0.05, 1.0);
+roughnessFactor = mix(roughnessFactor, 0.62, clamp(gScratch*0.7 + gAbr*0.8 + gChip + gGap, 0.0, 1.0));
 roughnessFactor = mix(roughnessFactor, 0.55, clamp(gDust*1.2, 0.0, 0.7));
 roughnessFactor = mix(roughnessFactor, 0.95, gDirt);
 roughnessFactor = mix(roughnessFactor*(1.0-0.6*uWet), 0.03, gDrop);`,
@@ -157,7 +226,7 @@ roughnessFactor = mix(roughnessFactor*(1.0-0.6*uWet), 0.03, gDrop);`,
       .replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
-metalnessFactor = clamp(gFlake*0.7, 0.0, 0.8) * (1.0 - gDirt);`,
+metalnessFactor = clamp(0.16 + gFlake*0.68, 0.0, 0.85) * (1.0 - gDirt * 0.85);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -187,13 +256,13 @@ metalnessFactor = clamp(gFlake*0.7, 0.0, 0.8) * (1.0 - gDirt);`,
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
 #ifdef USE_CLEARCOAT
-material.clearcoatRoughness = clamp(material.clearcoatRoughness + gScr*0.2 + gMark*0.04, 0.0, 1.0);
-material.clearcoat *= 1.0 - clamp(gDust*0.8 + gDirt, 0.0, 0.95);
+material.clearcoatRoughness = clamp(material.clearcoatRoughness + gScr*0.2 + gMark*0.04 + gScratch*0.38 + gAbr*0.32 + gHaze*0.05 + gSun*0.06, 0.0, 1.0);
+material.clearcoat *= 1.0 - clamp(gDust*0.8 + gDirt + gScratch*0.45 + gAbr*0.8 + gChip + gSun*0.3 + gGap, 0.0, 0.95);
 #endif`,
       )
   }
   m.userData.uniforms = uniforms
-  m.customProgramCacheKey = () => 'paint-livery-v5'
+  m.customProgramCacheKey = () => 'paint-livery-v7'
   return m
 }
 
@@ -271,54 +340,54 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
   const M = {
     paint,
     // --- exterior trim: sleek piano-gloss black & satin motorsport black for trims/bezels, fine-weave carbon ONLY for aero blades!
-    glossBlack: phys({ color: 0x0a0b0e, metalness: 0.12, roughness: 0.1, clearcoat: 1.0, clearcoatRoughness: 0.025, envMapIntensity: 1.75 }, 'MI_Trim_PianoGlossBlack'),
-    satinBlack: std({ ...polymerSet(18), color: 0x131519, roughness: 0.46, normalScale: new THREE.Vector2(0.35, 0.35), metalness: 0.06, envMapIntensity: 0.9 }, 'MI_Trim_SatinBlack'),
-    carbonGloss: phys({ ...carbonSet(26), color: 0x8c9098, metalness: 0.12, roughness: 0.42, normalScale: new THREE.Vector2(0.45, 0.45), clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.35 }, 'MI_CarbonFiber_FineWeave'),
-    carbonDash: std({ ...polymerSet(16), color: 0x15171b, metalness: 0.05, roughness: 0.62, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 0.65 }, 'MI_Interior_SoftTouchBlack'),
-    plasticTrim: std({ ...polymerSet(14), color: 0x1a1b1c, roughness: 1.0, normalScale: new THREE.Vector2(0.9, 0.9), metalness: 0 }, 'MI_Plastic_Textured_Black'),
-    plasticGrey: std({ ...polymerSet(10), color: 0x484a4e, roughness: 0.95, normalScale: new THREE.Vector2(0.6, 0.6) }, 'MI_Plastic_Grey'),
-    rubberSeal: std({ ...polymerSet(8), color: 0x0c0c0c, roughness: 1.0, normalScale: new THREE.Vector2(0.7, 0.7) }, 'MI_Rubber_Seal'),
+    glossBlack: phys({ color: 0x060709, metalness: 0.16, roughness: 0.08, clearcoat: 1.0, clearcoatRoughness: 0.04, clearcoatRoughnessMap: scuffTex([3, 3], 0.5, 'gloss'), envMapIntensity: 2.2 }, 'MI_Trim_PianoGlossBlack'),
+    satinBlack: std({ ...polymerSet(18), roughnessMap: scuffTex([4, 4], 0.8, 'satin'), bumpMap: scuffTex([4, 4], 0.8, 'satin'), bumpScale: 0.3, color: 0x0f1115, roughness: 0.54, normalScale: new THREE.Vector2(0.35, 0.35), metalness: 0.08, envMapIntensity: 1.05 }, 'MI_Trim_SatinBlack'),
+    carbonGloss: phys({ ...carbonSet(26), color: 0x868b94, metalness: 0.14, roughness: 0.34, normalScale: new THREE.Vector2(0.45, 0.45), clearcoat: 1, clearcoatRoughness: 0.018, envMapIntensity: 1.85 }, 'MI_CarbonFiber_FineWeave'),
+    carbonDash: std({ ...polymerSet(16), color: 0x0d0f13, metalness: 0.06, roughness: 0.58, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 0.55 }, 'MI_Interior_SoftTouchBlack'),
+    plasticTrim: std({ ...polymerSet(14), bumpMap: scuffTex([3, 3], 1.1, 'trim'), bumpScale: 0.45, color: 0x131416, roughness: 0.92, normalScale: new THREE.Vector2(0.9, 0.9), metalness: 0 }, 'MI_Plastic_Textured_Black'),
+    plasticGrey: std({ ...polymerSet(10), color: 0x383a3e, roughness: 0.92, normalScale: new THREE.Vector2(0.6, 0.6) }, 'MI_Plastic_Grey'),
+    rubberSeal: std({ ...polymerSet(8), color: 0x08090a, roughness: 0.96, normalScale: new THREE.Vector2(0.7, 0.7) }, 'MI_Rubber_Seal'),
     glass: glassFresnel(
       phys(
         {
-          color: 0x0c1a22,
-          metalness: 0.05,
+          color: 0x04080c,
+          metalness: 0.06,
           roughness: 0.006,
           transparent: true,
-          opacity: 0.5,
-          envMapIntensity: 2.85,
+          opacity: 0.72,
+          envMapIntensity: 1.65,
           clearcoat: 1,
           clearcoatRoughness: 0,
           depthWrite: false,
-          ior: 1.52,
+          ior: 1.53,
           specularIntensity: 1,
         },
         'MI_Glass_Tinted',
       ),
-      'glass-fr-v3',
-      0.5,
-      1.0,
+      'glass-fr-v5',
+      0.36,
+      0.58,
     ),
     glassRear: glassFresnel(
       phys(
         {
-          color: 0x0a161d,
+          color: 0x030609,
           metalness: 0.06,
           roughness: 0.008,
           transparent: true,
-          opacity: 0.6,
-          envMapIntensity: 2.9,
+          opacity: 0.8,
+          envMapIntensity: 1.75,
           clearcoat: 1,
           clearcoatRoughness: 0,
           depthWrite: false,
-          ior: 1.52,
+          ior: 1.53,
           specularIntensity: 1,
         },
         'MI_Glass_RearPrivacy',
       ),
-      'glass-fr-v3b',
-      0.45,
-      1.15,
+      'glass-fr-v5b',
+      0.34,
+      0.65,
     ),
     mirror: phys({ color: 0xf8fbff, metalness: 1, roughness: 0.004, envMapIntensity: 2.8, clearcoat: 1, clearcoatRoughness: 0, side: THREE.DoubleSide }, 'MI_Mirror_SilveredGlass'),
     lensClear: phys(
@@ -402,7 +471,7 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     harnessRed: std({ color: 0xb01018, roughness: 0.8, envMapIntensity: 0.4 }, 'MI_Harness_Webbing_Red'),
     checker: std({ color: 0x2a2d32, map: treadPlateTex([5, 5]), bumpMap: treadPlateTex([5, 5], true), bumpScale: 2.2, metalness: 0.85, roughness: 0.48, envMapIntensity: 0.45 }, 'MI_Floor_TreadPlate'),
     floorMat: std({ color: 0xffffff, map: floorMatTex([4, 4], false), bumpMap: floorMatTex([4, 4], true), bumpScale: 2.4, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.25 }, 'MI_FloorMat_Black_Ribbed'),
-    interiorPlastic: std({ ...polymerSet(12), color: 0x151617, roughness: 1.0, normalScale: new THREE.Vector2(0.9, 0.9), envMapIntensity: 0.4 }, 'MI_Interior_Plastic_Matte'),
+    interiorPlastic: std({ ...polymerSet(12), color: 0x0b0c0e, roughness: 0.9, normalScale: new THREE.Vector2(0.9, 0.9), envMapIntensity: 0.35 }, 'MI_Interior_Plastic_Matte'),
     interiorMetal: std({ color: 0x70747a, metalness: 1, roughness: 0.5, map: brush, envMapIntensity: 0.6 }, 'MI_Interior_Bulkhead_Aluminium'),
     // real full-grain leather steering wheel rim (pebbled grain: albedo + bump) with a satin clear sheen
     wheelLeather: phys({ color: 0xffffff, map: leatherTex([10, 2], false), bumpMap: leatherTex([10, 2], true), bumpScale: 2.2, roughness: 0.46, clearcoat: 0.35, clearcoatRoughness: 0.42, sheen: 0.4, sheenRoughness: 0.5, sheenColor: new THREE.Color(0x303036), envMapIntensity: 0.85 }, 'MI_Leather_Wheel_FullGrain'),

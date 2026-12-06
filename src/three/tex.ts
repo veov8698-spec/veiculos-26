@@ -586,65 +586,344 @@ export function floorMatTex(repeat: [number, number] = [3, 3], asBump = false) {
   })
 }
 
-/** digital cluster / telemetry screens */
-export function screenTex(kind: 'cluster' | 'telemetry' | 'switch') {
-  return memo('scr' + kind, () => {
-    const w = 512,
-      h = kind === 'cluster' ? 200 : 256
+/** High-resolution FIA WRC Rally1 OLED digital displays (MoTeC C187 Driver Cluster, Center ECU/Diff Console, Co-Driver Monit Pace-Note Computer) */
+export function screenTex(kind: 'cluster' | 'center' | 'telemetry' | 'switch') {
+  return memo('scr_v3_' + kind, () => {
+    const w = kind === 'switch' ? 512 : 1024
+    const h = kind === 'cluster' ? 420 : kind === 'center' ? 600 : kind === 'telemetry' ? 480 : 256
     const c = canvas(w, h)
     const ctx = c.getContext('2d')!
-    ctx.fillStyle = '#05080a'
+
+    // Deep anti-glare OLED black substrate + subtle micro-grid
+    ctx.fillStyle = '#040609'
     ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = 'rgba(38, 54, 74, 0.18)'
+    ctx.lineWidth = 1
+    for (let x = 0; x < w; x += 32) {
+      ctx.beginPath()
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x, h)
+      ctx.stroke()
+    }
+    for (let y = 0; y < h; y += 32) {
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(w, y)
+      ctx.stroke()
+    }
+
+    const panelBox = (x: number, y: number, bw: number, bh: number, title: string, accent = '#00d4ff') => {
+      ctx.fillStyle = 'rgba(12, 17, 25, 0.92)'
+      ctx.fillRect(x, y, bw, bh)
+      ctx.strokeStyle = 'rgba(72, 96, 128, 0.42)'
+      ctx.lineWidth = 2
+      ctx.strokeRect(x, y, bw, bh)
+      ctx.fillStyle = accent
+      ctx.fillRect(x, y, bw, 4)
+      ctx.fillStyle = '#7d93ad'
+      ctx.font = 'bold 18px "Arial Narrow", Arial, sans-serif'
+      ctx.textAlign = 'left'
+      ctx.fillText(title, x + 12, y + 24)
+    }
+
     if (kind === 'cluster') {
-      for (let i = 0; i < 40; i++) {
-        const t = i / 39
-        ctx.fillStyle = i < 26 ? '#35e07a' : i < 33 ? '#f4c430' : '#ff3b30'
-        ctx.globalAlpha = i < 31 ? 1 : 0.22
-        ctx.fillRect(20 + i * 11.8, 18, 8, 26 + t * 16)
+      // Top FIA MoTeC C187 RPM Bar Graph (0..8500 RPM with redline zone)
+      ctx.fillStyle = '#0a0f16'
+      ctx.fillRect(24, 18, w - 48, 68)
+      ctx.strokeStyle = '#1e2b3c'
+      ctx.lineWidth = 2
+      ctx.strokeRect(24, 18, w - 48, 68)
+
+      const segs = 54
+      for (let i = 0; i < segs; i++) {
+        const t = i / (segs - 1)
+        const col = t < 0.58 ? '#00e5a3' : t < 0.78 ? '#ffb800' : '#ff2438'
+        ctx.fillStyle = col
+        ctx.globalAlpha = i < 45 ? 0.96 : 0.16
+        const sx = 34 + i * ((w - 68) / segs)
+        const sh = 28 + Math.pow(t, 1.2) * 24
+        ctx.fillRect(sx, 76 - sh, (w - 68) / segs - 4, sh)
       }
       ctx.globalAlpha = 1
-      ctx.fillStyle = '#e8f4ff'
-      ctx.font = 'bold 118px "Arial Black", Arial'
+      ctx.fillStyle = '#6c829c'
+      ctx.font = 'bold 15px monospace'
+      for (let r = 1; r <= 8; r++) {
+        ctx.textAlign = 'center'
+        ctx.fillText(String(r), 34 + (r / 8.5) * (w - 68), 104)
+      }
+
+      // Center Giant Gear Indicator Block
+      ctx.fillStyle = '#0d141e'
+      ctx.fillRect(w / 2 - 92, 114, 184, 212)
+      ctx.strokeStyle = '#00d4ff'
+      ctx.lineWidth = 3
+      ctx.strokeRect(w / 2 - 92, 114, 184, 212)
+      ctx.fillStyle = '#7d93ad'
+      ctx.font = 'bold 18px Arial, sans-serif'
       ctx.textAlign = 'center'
-      ctx.fillText('3', w / 2, 150)
-      ctx.font = 'bold 44px Arial'
-      ctx.textAlign = 'left'
-      ctx.fillText('142', 24, 150)
-      ctx.font = '18px Arial'
-      ctx.fillStyle = '#7fa0b4'
-      ctx.fillText('km/h', 28, 176)
+      ctx.fillText('GEAR', w / 2, 140)
+      ctx.fillStyle = '#ffffff'
+      ctx.font = '900 162px "Arial Black", Impact, sans-serif'
+      ctx.fillText('4', w / 2, 286)
+      ctx.fillStyle = '#00e5a3'
+      ctx.fillRect(w / 2 - 64, 306, 128, 8)
+
+      // Left Column: Speed, Boost & Brake Bias
+      panelBox(24, 114, w / 2 - 132, 108, 'GROUND SPEED', '#00e5a3')
+      ctx.fillStyle = '#f4f8ff'
+      ctx.font = '900 72px "Arial Black", Arial, sans-serif'
       ctx.textAlign = 'right'
-      ctx.fillStyle = '#e8f4ff'
-      ctx.font = 'bold 44px Arial'
-      ctx.fillText('7480', w - 24, 150)
-      ctx.font = '18px Arial'
-      ctx.fillStyle = '#7fa0b4'
-      ctx.fillText('rpm', w - 26, 176)
-      ctx.fillStyle = '#ff9f1c'
-      ctx.fillRect(w / 2 - 34, 168, 68, 5)
-    } else if (kind === 'telemetry') {
-      ctx.fillStyle = '#ff2a1a'
-      ctx.font = 'bold 120px "Courier New", monospace'
-      ctx.textAlign = 'center'
-      ctx.fillText('1.42', w / 2, 140)
-      ctx.font = 'bold 46px monospace'
-      ctx.fillText('BOOST  bar', w / 2, 200)
-      ctx.fillStyle = '#ff6a50'
-      ctx.font = '28px monospace'
-      ctx.fillText('OIL 98C  WTR 87C  FUEL 61%', w / 2, 240)
-    } else {
+      ctx.fillText('164', w / 2 - 190, 202)
+      ctx.fillStyle = '#00e5a3'
+      ctx.font = 'bold 22px monospace'
+      ctx.textAlign = 'left'
+      ctx.fillText('KM/H', w / 2 - 180, 198)
+
+      panelBox(24, 234, w / 2 - 132, 92, 'TURBO / ALS BOOST', '#ffb800')
+      ctx.fillStyle = '#ffb800'
+      ctx.font = 'bold 44px monospace'
+      ctx.textAlign = 'left'
+      ctx.fillText('2.08', 40, 304)
+      ctx.fillStyle = '#93a8c2'
+      ctx.font = 'bold 20px monospace'
+      ctx.fillText('BAR · ALS ON', 158, 302)
+
+      // Right Column: Live RPM, Temperatures & Hybrid SOC
+      panelBox(w / 2 + 108, 114, w / 2 - 132, 108, 'ENGINE RPM', '#ff2438')
+      ctx.fillStyle = '#f4f8ff'
+      ctx.font = 'bold 58px monospace'
+      ctx.textAlign = 'right'
+      ctx.fillText('7,640', w - 42, 200)
+
+      panelBox(w / 2 + 108, 234, w / 2 - 132, 92, 'TEMPS · OIL / WTR', '#00d4ff')
+      ctx.fillStyle = '#e2eefc'
+      ctx.font = 'bold 30px monospace'
+      ctx.textAlign = 'left'
+      ctx.fillText('96°C   88°C', w / 2 + 124, 300)
+      ctx.fillStyle = '#00e5a3'
+      ctx.font = 'bold 20px monospace'
+      ctx.textAlign = 'right'
+      ctx.fillText('OK', w - 40, 300)
+
+      // Bottom Status Strip
+      ctx.fillStyle = '#0c131d'
+      ctx.fillRect(24, 342, w - 48, 58)
+      ctx.strokeStyle = '#1f2e42'
+      ctx.strokeRect(24, 342, w - 48, 58)
+      ctx.font = 'bold 22px monospace'
+      ctx.textAlign = 'left'
+      ctx.fillStyle = '#00e5a3'
+      ctx.fillText('MAP: STAGE 1 WRC', 42, 378)
+      ctx.fillStyle = '#00d4ff'
+      ctx.fillText('HYB SOC: 94%', 315, 378)
+      ctx.fillStyle = '#ffb800'
+      ctx.fillText('BIAS: 58.5% F', 545, 378)
       ctx.fillStyle = '#ff3b30'
-      ctx.font = 'bold 60px monospace'
+      ctx.textAlign = 'right'
+      ctx.fillText('ALS: BANG', w - 42, 378)
+    } else if (kind === 'center') {
+      // Center Angled Multi-Function ECU / AWD Torque / Tire Matrix Screen
+      ctx.fillStyle = '#0b121c'
+      ctx.fillRect(20, 18, w - 40, 54)
+      ctx.fillStyle = '#00d4ff'
+      ctx.fillRect(20, 18, 10, 54)
+      ctx.fillStyle = '#ffffff'
+      ctx.font = 'bold 26px Arial, sans-serif'
+      ctx.textAlign = 'left'
+      ctx.fillText('WRC RALLY1 · CHASSIS & POWERTRAIN TELEMETRY', 46, 54)
+      ctx.fillStyle = '#00e5a3'
+      ctx.font = 'bold 22px monospace'
+      ctx.textAlign = 'right'
+      ctx.fillText('LIVE ECU · 200Hz', w - 38, 53)
+
+      // Left: 4-Corner Tire Temp & Pressure Matrix
+      panelBox(20, 90, 475, 250, '4-WHEEL TIRE TEMP / PRESSURE (BAR)', '#00e5a3')
+      const tires = [
+        ['FL', '84°C', '1.92', 45, 138],
+        ['FR', '87°C', '1.94', 265, 138],
+        ['RL', '81°C', '1.88', 45, 238],
+        ['RR', '83°C', '1.89', 265, 238],
+      ] as const
+      for (const [lbl, tmp, bar, tx, ty] of tires) {
+        ctx.fillStyle = '#121c2a'
+        ctx.fillRect(tx, ty, 200, 84)
+        ctx.strokeStyle = '#00e5a3'
+        ctx.lineWidth = 2
+        ctx.strokeRect(tx, ty, 200, 84)
+        ctx.fillStyle = '#7f97b2'
+        ctx.font = 'bold 20px monospace'
+        ctx.textAlign = 'left'
+        ctx.fillText(lbl, tx + 12, ty + 28)
+        ctx.fillStyle = '#ffffff'
+        ctx.font = 'bold 30px monospace'
+        ctx.fillText(tmp, tx + 12, ty + 68)
+        ctx.fillStyle = '#00e5a3'
+        ctx.textAlign = 'right'
+        ctx.fillText(bar, tx + 188, ty + 68)
+      }
+
+      // Right: AWD Active Differential & Hybrid Boost Map
+      panelBox(515, 90, 489, 250, 'AWD ACTIVE DIFF & BOOST CURVE', '#ffb800')
+      ctx.strokeStyle = '#ffb800'
+      ctx.lineWidth = 4
+      ctx.beginPath()
+      const pts = [0.15, 0.28, 0.52, 0.78, 0.92, 0.96, 0.94, 0.98, 0.95]
+      pts.forEach((v, idx) => {
+        const px = 540 + idx * 54
+        const py = 308 - v * 150
+        if (idx === 0) ctx.moveTo(px, py)
+        else ctx.lineTo(px, py)
+      })
+      ctx.stroke()
+      ctx.fillStyle = '#ffffff'
+      ctx.font = 'bold 26px monospace'
+      ctx.textAlign = 'left'
+      ctx.fillText('SPLIT  42% F / 58% R', 540, 326)
+
+      // Bottom: Engine Sensors Bar (replaces old blank 3-gauge box with crisp digital bars!)
+      panelBox(20, 358, w - 40, 220, 'ENGINE VITALS · OIL P / FUEL P / EXHAUST EGT / BATTERY', '#ff2438')
+      const bars = [
+        ['OIL PRESS', '5.4 BAR', 0.78, '#00e5a3'],
+        ['FUEL RAIL', '6.2 BAR', 0.84, '#00d4ff'],
+        ['TURBO EGT', '910 °C', 0.88, '#ffb800'],
+        ['HYB VOLT', '396 V', 0.92, '#a855f7'],
+      ] as const
+      bars.forEach(([nm, val, frac, col], idx) => {
+        const by = 404 + idx * 40
+        ctx.fillStyle = '#9bb0c9'
+        ctx.font = 'bold 21px monospace'
+        ctx.textAlign = 'left'
+        ctx.fillText(nm, 42, by + 18)
+        ctx.fillStyle = '#141e2c'
+        ctx.fillRect(210, by, 540, 22)
+        ctx.fillStyle = col
+        ctx.fillRect(210, by, 540 * frac, 22)
+        ctx.fillStyle = '#ffffff'
+        ctx.textAlign = 'right'
+        ctx.fillText(val, w - 44, by + 18)
+      })
+    } else if (kind === 'telemetry') {
+      // Co-Driver FIA Stage Timing & Pace-Note Rally Computer (Monit / Terratrip WRC)
+      panelBox(18, 18, w - 36, 148, 'STAGE ELAPSED · SS08 COL DE TURINI', '#ffb800')
+      ctx.fillStyle = '#ffffff'
+      ctx.font = '900 92px monospace'
+      ctx.textAlign = 'left'
+      ctx.fillText('08:42.6', 38, 138)
+      ctx.fillStyle = '#00e5a3'
+      ctx.font = '900 62px monospace'
+      ctx.textAlign = 'right'
+      ctx.fillText('-02.84s', w - 42, 134)
+
+      panelBox(18, 184, 480, 152, 'TRIP DISTANCE', '#00d4ff')
+      ctx.fillStyle = '#00d4ff'
+      ctx.font = '900 76px monospace'
+      ctx.textAlign = 'left'
+      ctx.fillText('14.82', 38, 298)
+      ctx.fillStyle = '#93a8c2'
+      ctx.font = 'bold 30px monospace'
+      ctx.fillText('KM', 340, 298)
+
+      panelBox(518, 184, w - 536, 152, 'NEXT PACE NOTE', '#ff2438')
+      ctx.fillStyle = '#ffb800'
+      ctx.font = '900 54px "Arial Black", sans-serif'
       ctx.textAlign = 'center'
-      ctx.fillText('IGN  ●  START', w / 2, 120)
+      ctx.fillText('6R CREST -> 3L', 518 + (w - 536) / 2, 292)
+
+      panelBox(18, 352, w - 36, 110, 'FIA GPS TELEMETRY', '#00e5a3')
+      ctx.fillStyle = '#e2eefc'
+      ctx.font = 'bold 32px monospace'
+      ctx.textAlign = 'left'
+      ctx.fillText('AVG: 119.4 KM/H   ·   STAGE OK   ·   18 SAT', 38, 428)
+    } else {
+      ctx.fillStyle = '#0a0f16'
+      ctx.fillRect(12, 12, w - 24, h - 24)
+      ctx.strokeStyle = '#ff2438'
+      ctx.lineWidth = 4
+      ctx.strokeRect(12, 12, w - 24, h - 24)
+      ctx.fillStyle = '#ff3b30'
+      ctx.font = 'bold 54px monospace'
+      ctx.textAlign = 'center'
+      ctx.fillText('IGN  ●  ENGINE START', w / 2, 108)
+      ctx.fillStyle = '#00e5a3'
+      ctx.font = 'bold 34px monospace'
+      ctx.fillText('ALS · PUMP · DIFF · RAIN', w / 2, 185)
     }
-    // scanline sheen
-    const g = ctx.createLinearGradient(0, 0, w, h)
-    g.addColorStop(0, 'rgba(255,255,255,0.10)')
-    g.addColorStop(0.45, 'rgba(255,255,255,0)')
+
+    // Subtle anti-reflective glass diagonal sheen
+    const g = ctx.createLinearGradient(0, 0, w * 0.6, h)
+    g.addColorStop(0, 'rgba(255,255,255,0.06)')
+    g.addColorStop(0.35, 'rgba(255,255,255,0.015)')
+    g.addColorStop(0.5, 'rgba(255,255,255,0)')
     ctx.fillStyle = g
     ctx.fillRect(0, 0, w, h)
-    return toTex(c, { aniso: 8 })
+    return toTex(c, { aniso: 16 })
+  })
+}
+
+/** Backlit FIA WRC CAN-bus membrane keypad texture for the angled center carbon console */
+export function keypadTex() {
+  return memo('wrc_keypad_v1', () => {
+    const w = 768,
+      h = 512
+    const c = canvas(w, h)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#07090d'
+    ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = '#1e2836'
+    ctx.lineWidth = 4
+    ctx.strokeRect(8, 8, w - 16, h - 16)
+
+    const keys = [
+      ['START', 'ENGINE', '#00e5a3', true],
+      ['ALS', 'ANTI-LAG', '#ff3b30', true],
+      ['HYB', 'BOOST', '#00d4ff', true],
+      ['LAUNCH', 'MODE', '#ffb800', false],
+      ['DIFF', 'MAP +', '#00d4ff', false],
+      ['SPRAY', 'IC WATER', '#00e5a3', false],
+      ['RAIN', 'FIA LED', '#ff3b30', true],
+      ['PUMP', 'FUEL 1/2', '#ffb800', true],
+      ['WIPER', 'STAGE', '#9ab0c8', false],
+      ['FAN', 'RAD OVR', '#9ab0c8', false],
+      ['STAGE', 'LOGGING', '#00e5a3', true],
+      ['RADIO', 'PELTOR', '#00d4ff', false],
+    ] as const
+
+    const cols = 4,
+      rows = 3
+    const padX = 26,
+      padY = 26
+    const cellW = (w - padX * 2) / cols
+    const cellH = (h - padY * 2) / rows
+
+    keys.forEach(([top, sub, col, active], idx) => {
+      const gx = idx % cols
+      const gy = Math.floor(idx / cols)
+      const x = padX + gx * cellW + 8
+      const y = padY + gy * cellH + 8
+      const bw = cellW - 16
+      const bh = cellH - 16
+
+      ctx.fillStyle = active ? '#101824' : '#0b0f16'
+      ctx.fillRect(x, y, bw, bh)
+      ctx.strokeStyle = active ? col : '#263345'
+      ctx.lineWidth = active ? 3.5 : 2
+      ctx.strokeRect(x, y, bw, bh)
+
+      // Top LED status pill
+      ctx.fillStyle = active ? col : '#1c2532'
+      ctx.fillRect(x + bw / 2 - 22, y + 12, 44, 7)
+
+      ctx.fillStyle = active ? '#ffffff' : '#b8c7d9'
+      ctx.font = '900 28px "Arial Black", Arial, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText(top, x + bw / 2, y + 66)
+
+      ctx.fillStyle = col
+      ctx.font = 'bold 17px monospace'
+      ctx.fillText(sub, x + bw / 2, y + 98)
+    })
+
+    return toTex(c, { aniso: 16 })
   })
 }
 
@@ -974,5 +1253,57 @@ export function glassDecalTex(o: GlassDecalOpts) {
       g.fillText(o.number, cw * 0.5, ch * 0.54)
     }
     return toTex(c, { aniso: 16 })
+  })
+}
+
+/**
+ * Scuffed-trim roughness map (tileable, greyscale): soft blotches + random hairline scratches and rubbing marks.
+ * Light = rougher (scratched / sanded), so satin & gloss black plastics pick up believable worn highlights.
+ */
+export function scuffTex(repeat: [number, number] = [1, 1], density = 1, key = 'scuff') {
+  return memo(`scuff:${key}:${repeat}:${density}`, () => {
+    const S = 1024
+    const c = canvas(S, S)
+    const g = c.getContext('2d')!
+    const f = noiseField(S / 2, 6, 4)
+    const img = g.createImageData(S, S)
+    for (let y = 0; y < S; y++)
+      for (let x = 0; x < S; x++) {
+        const v = f[(y >> 1) * (S / 2) + (x >> 1)]
+        const k = 150 + Math.round(v * 46)
+        const i = (y * S + x) * 4
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = k
+        img.data[i + 3] = 255
+      }
+    g.putImageData(img, 0, 0)
+    g.lineCap = 'round'
+    const wrapLine = (x0: number, y0: number, x1: number, y1: number, w: number, a: number) => {
+      g.strokeStyle = `rgba(255,255,255,${a})`
+      g.lineWidth = w
+      for (const ox of [-S, 0, S])
+        for (const oy of [-S, 0, S]) {
+          g.beginPath()
+          g.moveTo(x0 + ox, y0 + oy)
+          g.lineTo(x1 + ox, y1 + oy)
+          g.stroke()
+        }
+    }
+    const n = Math.round(260 * density)
+    for (let i = 0; i < n; i++) {
+      const x = rnd() * S,
+        y = rnd() * S
+      const a = rnd() * Math.PI
+      const l = 10 + Math.pow(rnd(), 2) * 150
+      wrapLine(x, y, x + Math.cos(a) * l, y + Math.sin(a) * l, 0.6 + rnd() * 1.3, 0.25 + rnd() * 0.6)
+    }
+    // broader rubbing smears
+    for (let i = 0; i < Math.round(26 * density); i++) {
+      const x = rnd() * S,
+        y = rnd() * S
+      const a = rnd() * Math.PI
+      const l = 60 + rnd() * 200
+      wrapLine(x, y, x + Math.cos(a) * l, y + Math.sin(a) * l, 4 + rnd() * 9, 0.05 + rnd() * 0.08)
+    }
+    return toTex(c, { srgb: false, repeat, aniso: 8 })
   })
 }

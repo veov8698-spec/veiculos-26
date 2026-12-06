@@ -91,7 +91,64 @@ function lugBlockGeo() {
   return g
 }
 
-function buildTire(s: WheelSpec, M: Mats) {
+export interface TireFlexUniforms {
+  uSpinZ: { value: number }
+  uDeflect: { value: number }
+  uTireR: { value: number }
+  uRimR: { value: number }
+  uWidth: { value: number }
+}
+
+/** Real-time pneumatic rubber contact-patch squish + incompressible lateral belly bulge in non-rotating hub space! */
+function applyPneumaticTireSquish(mat: THREE.Material, u: TireFlexUniforms, cacheKey: string) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u)
+    sh.vertexShader = sh.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uSpinZ;
+uniform float uDeflect;
+uniform float uTireR;
+uniform float uRimR;
+uniform float uWidth;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `vec4 mvPosition = vec4( transformed, 1.0 );
+#ifdef USE_BATCHING
+  mvPosition = batchingMatrix * mvPosition;
+#endif
+#ifdef USE_INSTANCING
+  mvPosition = instanceMatrix * mvPosition;
+#endif
+if (uDeflect > 0.0002) {
+  float cs = cos(uSpinZ);
+  float sn = sin(uSpinZ);
+  float hx = mvPosition.x * cs - mvPosition.y * sn;
+  float hy = mvPosition.x * sn + mvPosition.y * cs;
+  float r = length(vec2(hx, hy));
+  float freeR = smoothstep(uRimR + 0.006, mix(uRimR, uTireR, 0.46), r);
+  float yGround = -(uTireR - uDeflect);
+  float over = yGround - hy;
+  float softPen = 0.0075 * log(1.0 + exp(clamp(over / 0.0075, -12.0, 24.0)));
+  hy += softPen * freeR;
+  float patchW = exp(-pow(hx / (uTireR * 0.48), 2.0)) * smoothstep(-uTireR * 0.15, -uTireR * 0.72, hy);
+  float wallProf = sin(clamp((r - uRimR) / max(0.025, uTireR - uRimR), 0.0, 1.0) * 3.14159265);
+  float latBulge = uDeflect * 0.92 * patchW * wallProf;
+  mvPosition.z += sign(mvPosition.z) * latBulge * smoothstep(0.0, uWidth * 0.16, abs(mvPosition.z));
+  hx += hx * (uDeflect * 0.34 / max(0.15, uTireR)) * patchW * freeR;
+  mvPosition.x = hx * cs + hy * sn;
+  mvPosition.y = -hx * sn + hy * cs;
+}
+mvPosition = modelViewMatrix * mvPosition;
+gl_Position = projectionMatrix * mvPosition;`,
+      )
+  }
+  mat.customProgramCacheKey = () => cacheKey
+}
+
+function buildTire(s: WheelSpec, M: Mats, flex: TireFlexUniforms) {
   const grp = new THREE.Group()
   grp.name = 'Tire'
   const hw = s.width / 2
@@ -99,11 +156,12 @@ function buildTire(s: WheelSpec, M: Mats) {
   const rw = Math.min(s.width * 0.82, 0.235)
   const rimHw = rw / 2
 
-  // Rich vulcanized rubber with deep micro-grain normal + satin sidewall sheen
+  // Rich vulcanized rubber with deep micro-grain normal + satin sidewall sheen + pneumatic squish shader
   const rubber = M.rubber.clone()
   rubber.name = M.rubber.name
   rubber.side = THREE.DoubleSide
   if (s.kind === 'gravel' || s.kind === 'mud') rubber.color.setHex(0x1b1917)
+  applyPneumaticTireSquish(rubber, flex, 'tire-rub-flex-v1')
 
   const useStencil = s.stencil !== false
   const sideTex = sidewallTex(s.kind, s.band, s.sizeText, s.rimR / R, s.wear, useStencil)
@@ -121,6 +179,7 @@ function buildTire(s: WheelSpec, M: Mats) {
     metalness: 0,
   })
   sideMat.name = 'MI_Tire_Sidewall_Lettering'
+  applyPneumaticTireSquish(sideMat, flex, 'tire-side-flex-v1')
 
   // Bead clamps all the way onto the rim flange (rimHw) so there is ZERO gap from underneath!
   const rBead = s.rimR - 0.004
@@ -261,6 +320,7 @@ function buildTire(s: WheelSpec, M: Mats) {
       polygonOffsetUnits: -2,
     })
     sipeMat.name = 'MI_Tire_Sipe_Groove'
+    applyPneumaticTireSquish(sipeMat, flex, 'tire-sipe-flex-v1')
     const sipe = new THREE.InstancedMesh(new THREE.BoxGeometry(0.003, 0.001, 0.042), sipeMat, 72 * 4)
     let k = 0
     const zs = [-0.62, -0.22, 0.22, 0.62].map((v) => v * hw * 0.9)
@@ -689,9 +749,16 @@ export function buildWheel(s: WheelSpec, M: Mats, side: 1 | -1) {
   if (side < 0) orient.rotation.y = Math.PI
   root.add(orient)
 
+  const flex: TireFlexUniforms = {
+    uSpinZ: { value: 0 },
+    uDeflect: { value: 0 },
+    uTireR: { value: s.R },
+    uRimR: { value: s.rimR },
+    uWidth: { value: s.width },
+  }
   const spin = new THREE.Group()
   spin.name = 'Spin'
-  const tire = buildTire(s, M)
+  const tire = buildTire(s, M, flex)
   const { group: rim, rw, zFace } = buildRim(s, M)
   const { group: disc, zc } = buildDisc(s, M, zFace)
   spin.add(tire, rim, disc)
@@ -726,5 +793,6 @@ export function buildWheel(s: WheelSpec, M: Mats, side: 1 | -1) {
   orient.add(spin, stat)
   root.userData.spin = spin
   root.userData.side = side
+  root.userData.tireFlex = flex
   return root
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Mats } from './materials'
 import { barBetween, bentTube, cylBetween, extrudeShape, roundedRect, v3, type V3 } from './geo'
-import { labelTex, screenTex, wrapFilmTex } from './tex'
+import { keypadTex, labelTex, screenTex } from './tex'
 
 export interface Cabin {
   x0: number // front of cabin cavity (firewall)
@@ -223,77 +223,100 @@ function steeringWheel(M: Mats, wrap?: string, accentHex = '#1b5be0'): THREE.Gro
     const stitchPts = pts.map((p) => new THREE.Vector3(off, p.y * rr, p.z * rr))
     g.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stitchPts, true), 220, 0.0011, 4, true), M.thread, 'Wheel_Stitching'))
   }
-  // spokes (carbon + leather skinned lower spoke)
-  const spokeMat = M.carbonDash
+  // FIA WRC Rally1 Carbon-Fiber Control Plate + Multi-Switch Rotary Encoders + Magnetic Paddle Shifters
+  const spokeMat = M.carbonGloss
   for (const sz of [-1, 1]) {
-    const sp = mesh(new THREE.BoxGeometry(0.012, 0.036, R * 0.9), spokeMat, 'Wheel_Spoke')
-    sp.position.set(0, -0.004, sz * (R * 0.5 + 0.03))
+    const sp = mesh(new THREE.BoxGeometry(0.01, 0.042, R * 0.88), spokeMat, 'Wheel_Spoke')
+    sp.position.set(0, -0.004, sz * (R * 0.5 + 0.028))
     g.add(sp)
-    const skin = mesh(new THREE.BoxGeometry(0.004, 0.03, R * 0.62), M.wheelLeather, 'Wheel_Spoke_Leather')
-    skin.position.set(-0.0075, -0.004, sz * (R * 0.5 + 0.045))
-    g.add(skin)
   }
-  const spB = mesh(new THREE.BoxGeometry(0.012, 0.1, 0.05), spokeMat, 'Wheel_Spoke_Bottom')
+  const spB = mesh(new THREE.BoxGeometry(0.01, 0.1, 0.048), spokeMat, 'Wheel_Spoke_Bottom')
   spB.position.set(0, -0.075, 0)
   g.add(spB)
-  // hub / boss
-  const hub = mesh(new THREE.CylinderGeometry(0.052, 0.058, 0.03, 36), M.aluminiumDark, 'Wheel_Hub')
-  hub.rotation.z = Math.PI / 2
-  hub.position.x = 0.0
-  g.add(hub)
-  const gold = new THREE.MeshStandardMaterial({ color: 0xd9a21b, metalness: 1, roughness: 0.28 })
-  gold.name = 'MI_Anodised_Gold'
-  const ring = mesh(new THREE.TorusGeometry(0.036, 0.0045, 10, 32), gold, 'Wheel_Horn_Ring')
-  ring.rotation.y = Math.PI / 2
-  ring.position.x = -0.017
-  g.add(ring)
-  const horn = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.01, 28), M.wheelLeather, 'Wheel_Horn')
-  horn.rotation.z = Math.PI / 2
-  horn.position.x = -0.016
-  g.add(horn)
-  // buttons on spokes
-  const bcol = [0xd11a1a, 0xf2b800, 0x1b5be0, 0x22a05a, 0xd11a1a, 0xdcdcdc]
-  bcol.forEach((c, i) => {
-    const b = mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.009, 16), new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, emissive: c, emissiveIntensity: 0.15 }), 'Wheel_Button')
-    b.rotation.z = Math.PI / 2
-    b.position.set(-0.012, -0.002 + (i % 2) * 0.0, (i < 3 ? -1 : 1) * (0.07 + (i % 3) * 0.022))
-    g.add(b)
-  })
-  const rot = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.012, 20), M.stainless, 'Wheel_Rotary')
-  rot.rotation.z = Math.PI / 2
-  rot.position.set(-0.014, -0.075, 0)
-  g.add(rot)
-  // quick release + column
-  const qr = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.03, 28), M.aluminium, 'QuickRelease')
-  qr.rotation.z = Math.PI / 2
-  qr.position.x = 0.03
-  g.add(qr)
 
-  // ---------- factory protective plastic cover, still on the wheel, with printed lettering
-  if (wrap) {
-    const film = M.wrapFilmBase.clone()
-    film.name = 'MI_Wheel_PlasticWrap_Printed'
-    film.map = wrapFilmTex(wrap, accentHex)
-    film.opacity = 1
-    film.color.set(0xffffff)
-    film.needsUpdate = true
-    const cover = new THREE.Mesh(new THREE.TubeGeometry(curve, 240, 0.0196, 20, true), film)
-    cover.name = 'Wheel_PlasticWrap'
-    cover.renderOrder = 4
-    cover.castShadow = false
-    g.add(cover)
-    // loose clear film over the spokes / hub
-    const sheet = mesh(new THREE.BoxGeometry(0.03, 0.082, R * 2 * 0.74), M.wrapFilmBase, 'Wheel_PlasticWrap_Hub')
-    sheet.position.set(-0.012, -0.01, 0)
-    sheet.renderOrder = 4
-    sheet.castShadow = false
-    g.add(sheet)
-    // tape seam + tear-off tab at the bottom
-    const tab = mesh(new THREE.BoxGeometry(0.002, 0.034, 0.05), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }), 'Wheel_PlasticWrap_Tab')
-    tab.position.set(-0.0215, -0.118, 0.04)
-    tab.rotation.x = 0.35
-    g.add(tab)
+  // Sculpted carbon-fiber switch-box faceplate across center hub (MoTeC / Cosworth WRC style)
+  const plateSh = roundedRect(0.168, 0.108, 0.022)
+  const plateGeo = extrudeShape(plateSh, 0.012, 0.003)
+  plateGeo.rotateY(Math.PI / 2)
+  const facePlate = mesh(plateGeo, M.carbonGloss, 'Wheel_CarbonSwitchPlate')
+  facePlate.position.set(-0.009, -0.012, 0)
+  g.add(facePlate)
+
+  // Central billet hub boss + anodized lock ring
+  const hub = mesh(new THREE.CylinderGeometry(0.046, 0.054, 0.03, 36), M.aluminiumDark, 'Wheel_Hub')
+  hub.rotation.z = Math.PI / 2
+  hub.position.x = 0.004
+  g.add(hub)
+  const ring = mesh(new THREE.TorusGeometry(0.028, 0.0032, 10, 32), M.chrome, 'Wheel_Horn_Ring')
+  ring.rotation.y = Math.PI / 2
+  ring.position.x = -0.0175
+  g.add(ring)
+  const horn = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.008, 28), M.glossBlack, 'Wheel_CenterCrest')
+  horn.rotation.z = Math.PI / 2
+  horn.position.x = -0.0165
+  g.add(horn)
+
+  // 8 Backlit tactile motorsport push-buttons with raised CNC aluminum safety collars (4 per side)
+  const btnSpecs: [number, number, number][] = [
+    [-0.068, 0.026, 0x00e5a3], // RADIO
+    [-0.068, -0.002, 0xff2438], // ALS
+    [-0.044, 0.022, 0x00d4ff], // STAGE
+    [-0.044, -0.006, 0xffb800], // LIMIT
+    [0.068, 0.026, 0x00d4ff], // WIPER
+    [0.068, -0.002, 0x00e5a3], // LAUNCH
+    [0.044, 0.022, 0xffb800], // PAGE
+    [0.044, -0.006, 0xf2f4f8], // ACK
+  ]
+  btnSpecs.forEach(([bz, by, col]) => {
+    const guard = mesh(new THREE.CylinderGeometry(0.0092, 0.01, 0.008, 18), M.aluminiumDark, 'Wheel_BtnGuard')
+    guard.rotation.z = Math.PI / 2
+    guard.position.set(-0.017, by, bz)
+    const btnMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.32, emissive: col, emissiveIntensity: 0.55 })
+    btnMat.name = 'MI_Wheel_BacklitButton'
+    const btn = mesh(new THREE.CylinderGeometry(0.0066, 0.0066, 0.01, 16), btnMat, 'Wheel_Button')
+    btn.rotation.z = Math.PI / 2
+    btn.position.set(-0.0185, by, bz)
+    g.add(guard, btn)
+  })
+
+  // 3 Illuminated CNC Rotary Map Encoders (ALS / DIFF / HYBRID) along lower switch plate
+  const rotSpecs: [number, number, number][] = [
+    [-0.048, -0.042, 0xff2438],
+    [0, -0.056, 0x00d4ff],
+    [0.048, -0.042, 0x00e5a3],
+  ]
+  rotSpecs.forEach(([rz, ry, col]) => {
+    const dialBase = mesh(new THREE.CylinderGeometry(0.0135, 0.0145, 0.006, 20), new THREE.MeshStandardMaterial({ color: col, roughness: 0.3, metalness: 0.6, emissive: col, emissiveIntensity: 0.35 }), 'Wheel_RotaryRing')
+    dialBase.rotation.z = Math.PI / 2
+    dialBase.position.set(-0.017, ry, rz)
+    const knob = mesh(new THREE.CylinderGeometry(0.0105, 0.0115, 0.014, 16), M.aluminiumDark, 'Wheel_Rotary')
+    knob.rotation.z = Math.PI / 2
+    knob.position.set(-0.021, ry, rz)
+    const pointer = mesh(new THREE.BoxGeometry(0.004, 0.009, 0.0022), M.ledWhite, 'Wheel_RotaryTick')
+    pointer.position.set(-0.027, ry + 0.004, rz)
+    g.add(dialBase, knob, pointer)
+  })
+
+  // Twin Carbon-Fiber Magnetic Gearshift Paddles behind the spokes (+ / -)
+  for (const sz of [-1, 1]) {
+    const padSh = roundedRect(0.036, 0.115, 0.01)
+    const padGeo = extrudeShape(padSh, 0.005, 0.0015)
+    padGeo.rotateY(Math.PI / 2)
+    const paddle = mesh(padGeo, M.carbonGloss, sz > 0 ? 'Paddle_Upshift' : 'Paddle_Downshift')
+    paddle.position.set(0.024, 0.012, sz * 0.098)
+    paddle.rotation.y = -sz * 0.14
+    const actuator = mesh(new THREE.BoxGeometry(0.022, 0.028, 0.032), M.aluminiumDark, 'Paddle_MagneticActuator')
+    actuator.position.set(0.018, 0.005, sz * 0.072)
+    g.add(paddle, actuator)
   }
+
+  // Billet quick-release collar + column adapter
+  const qr = mesh(new THREE.CylinderGeometry(0.031, 0.033, 0.034, 28), M.aluminium, 'QuickRelease')
+  qr.rotation.z = Math.PI / 2
+  qr.position.x = 0.032
+  g.add(qr)
+  void wrap
+  void accentHex
   return g
 }
 
@@ -316,46 +339,6 @@ function roundVent(M: Mats): THREE.Group {
   const knob = mesh(new THREE.BoxGeometry(0.018, 0.008, 0.01), M.chrome, 'Vent_Knob')
   knob.position.set(0, 0, 0.0)
   g.add(knob)
-  return g
-}
-
-function gauge(M: Mats, label: string): THREE.Group {
-  const g = new THREE.Group()
-  g.name = 'Gauge_' + label
-  const cup = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 28), M.interiorPlastic, 'Gauge_Cup')
-  cup.rotation.x = Math.PI / 2
-  cup.position.z = -0.02
-  const bezel = mesh(new THREE.TorusGeometry(0.03, 0.0035, 10, 32), M.chrome, 'Gauge_Bezel')
-  const c = document.createElement('canvas')
-  c.width = c.height = 256
-  const x = c.getContext('2d')!
-  x.fillStyle = '#07090b'
-  x.fillRect(0, 0, 256, 256)
-  x.strokeStyle = '#e8f1f5'
-  x.lineWidth = 3
-  for (let i = 0; i <= 10; i++) {
-    const a = Math.PI * 0.8 + (i / 10) * Math.PI * 1.4
-    x.beginPath()
-    x.moveTo(128 + Math.cos(a) * 94, 128 + Math.sin(a) * 94)
-    x.lineTo(128 + Math.cos(a) * 112, 128 + Math.sin(a) * 112)
-    x.stroke()
-  }
-  x.fillStyle = '#e8f1f5'
-  x.font = 'bold 30px Arial'
-  x.textAlign = 'center'
-  x.fillText(label, 128, 190)
-  const tex = new THREE.CanvasTexture(c)
-  tex.colorSpace = THREE.SRGBColorSpace
-  const face = new THREE.Mesh(new THREE.CircleGeometry(0.0285, 32), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.35 }))
-  face.position.z = -0.001
-  face.name = 'Gauge_Face'
-  const needle = mesh(new THREE.BoxGeometry(0.022, 0.0016, 0.001), M.extinguisher, 'Gauge_Needle')
-  needle.position.set(0.005, 0.005, 0.0)
-  needle.rotation.z = 0.7
-  const glass = mesh(new THREE.CircleGeometry(0.0285, 32), M.lensClear, 'Gauge_Glass')
-  glass.position.z = 0.002
-  glass.castShadow = false
-  g.add(cup, bezel, face, needle, glass)
   return g
 }
 
@@ -485,101 +468,81 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
   const dash = mesh(dg, M.carbonDash, 'Dashboard')
   dash.position.set(x0 - 0.015, 0, 0)
   root.add(dash)
-  // soft-touch upper pad
-  const pad = mesh(new THREE.BoxGeometry(0.32, 0.01, c.hw * 2 - 0.1), M.interiorPlastic, 'Dash_TopPad')
+  // Deep matte anti-glare flocked upper dash pad + dark under-dash occlusion liner (eliminates washed-out grey blocks!)
+  const pad = mesh(new THREE.BoxGeometry(0.32, 0.01, c.hw * 2 - 0.1), M.seatSuede, 'Dash_FlockedPad')
   pad.position.set(x0 - 0.17, dh + 0.019, 0)
   root.add(pad)
-  // lower knee panel
-  const knee = mesh(new THREE.BoxGeometry(0.02, 0.2, c.hw * 2 - 0.2), M.interiorPlastic, 'Dash_KneePanel')
-  knee.position.set(x0 - 0.44, flo + 0.36, 0)
+  const knee = mesh(new THREE.BoxGeometry(0.02, 0.2, c.hw * 2 - 0.16), M.hole, 'Dash_ShadowCavity')
+  knee.position.set(x0 - 0.425, flo + 0.34, 0)
   knee.rotation.z = 0.35
   root.add(knee)
-  // instrument binnacle in front of driver
+
+  // Sculpted Carbon Anti-Glare Driver Instrument Binnacle + MoTeC C187 Digital Telemetry Display
   const bin = new THREE.Shape()
   bin.moveTo(0, 0)
-  bin.lineTo(0.22, 0)
-  bin.lineTo(0.2, 0.12)
-  bin.quadraticCurveTo(0.12, 0.15, 0, 0.1)
+  bin.lineTo(0.24, 0)
+  bin.lineTo(0.21, 0.128)
+  bin.quadraticCurveTo(0.12, 0.155, -0.01, 0.115)
   bin.closePath()
-  const bgm = new THREE.ExtrudeGeometry(bin, { depth: 0.34, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2 })
-  bgm.translate(0, 0, -0.17)
+  const bgm = new THREE.ExtrudeGeometry(bin, { depth: 0.33, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2 })
+  bgm.translate(0, 0, -0.165)
   const binnacle = mesh(bgm, M.carbonDash, 'Binnacle')
-  binnacle.position.set(x0 - 0.3, dh + 0.01, dz)
+  binnacle.position.set(x0 - 0.31, dh + 0.01, dz)
   root.add(binnacle)
-  // cluster screen
-  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.27, 0.105), new THREE.MeshStandardMaterial({ map: screenTex('cluster'), emissive: 0xffffff, emissiveMap: screenTex('cluster'), emissiveIntensity: 1.1, roughness: 0.3 }))
-  scr.name = 'Cluster_Display'
+
+  // Recessed shadow backing + crisp CNC bezel around Driver MoTeC C187 Display
   const scrHolder = new THREE.Group()
-  scrHolder.position.set(x0 - 0.3 - 0.014, dh + 0.075, dz)
-  scrHolder.rotation.z = -0.3
+  scrHolder.name = 'Driver_MoTeC_Cluster'
+  scrHolder.position.set(x0 - 0.335, dh + 0.074, dz)
+  scrHolder.rotation.z = -0.22
+  const bezelFrame = mesh(new THREE.BoxGeometry(0.018, 0.124, 0.288), M.glossBlack, 'Cluster_Bezel')
+  const cavityBack = mesh(new THREE.PlaneGeometry(0.278, 0.114), M.hole, 'Cluster_AO_Back')
+  cavityBack.rotation.y = -Math.PI / 2
+  cavityBack.position.x = -0.0095
+  const scr = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.268, 0.108),
+    new THREE.MeshStandardMaterial({
+      map: screenTex('cluster'),
+      emissive: 0xffffff,
+      emissiveMap: screenTex('cluster'),
+      emissiveIntensity: 1.15,
+      roughness: 0.18,
+      metalness: 0.05,
+    }),
+  )
+  scr.name = 'Cluster_Display'
   scr.rotation.y = -Math.PI / 2
-  const scrCover = new THREE.Mesh(new THREE.PlaneGeometry(0.27, 0.105), M.lensClear)
+  scr.position.x = -0.0102
+  const scrCover = new THREE.Mesh(new THREE.PlaneGeometry(0.268, 0.108), M.lensClear)
   scrCover.rotation.y = -Math.PI / 2
-  scrCover.position.x = -0.004
+  scrCover.position.x = -0.0125
   scrCover.name = 'Cluster_Cover'
-  scrHolder.add(scr, scrCover)
+  scrCover.castShadow = false
+  scrHolder.add(bezelFrame, cavityBack, scr, scrCover)
   root.add(scrHolder)
-  // hmm: screen sits inside binnacle opening -> simple shroud
-  const shroud = mesh(new THREE.BoxGeometry(0.1, 0.012, 0.31), M.interiorPlastic, 'Binnacle_Hood')
-  shroud.position.set(x0 - 0.3 - 0.07, dh + 0.14, dz)
-  shroud.rotation.z = -0.2
+
+  // Sculpted carbon visor lip above driver cluster
+  const shroud = mesh(new THREE.BoxGeometry(0.11, 0.009, 0.315), M.carbonGloss, 'Binnacle_Hood')
+  shroud.position.set(x0 - 0.365, dh + 0.142, dz)
+  shroud.rotation.z = -0.16
   root.add(shroud)
 
-  // telemetry display (aftermarket) on a pillar mount
-  const tel = new THREE.Group()
-  tel.name = 'Telemetry_Display'
-  const telBody = mesh(new THREE.BoxGeometry(0.03, 0.075, 0.12), M.plasticTrim, 'Telemetry_Body')
-  const telScr = new THREE.Mesh(new THREE.PlaneGeometry(0.108, 0.062), new THREE.MeshStandardMaterial({ map: screenTex('telemetry'), emissive: 0xffffff, emissiveMap: screenTex('telemetry'), emissiveIntensity: 1.2 }))
-  telScr.position.x = -0.0158
-  telScr.rotation.y = -Math.PI / 2
-  tel.add(telBody, telScr)
-  tel.position.set(x0 - 0.33, dh + 0.1, dz - 0.3)
-  tel.rotation.y = 0.35
-  root.add(tel)
-  root.add(cylBetween(new THREE.Vector3(x0 - 0.33, dh + 0.01, dz - 0.3), new THREE.Vector3(x0 - 0.33, dh + 0.07, dz - 0.3), 0.007, M.aluminium))
-
-  // vents
-  const ventZ = [dz - 0.4, 0.05, 0.22, 0.4].map((z) => Math.max(-c.hw + 0.12, Math.min(c.hw - 0.12, z)))
-  ventZ.forEach((z, i) => {
+  // Flush-mounted outer turbine vents (proud of front dash face at x = x0 - 0.466 — ZERO buried rings!)
+  for (const zRaw of [dz - 0.31, c.hw - 0.15]) {
+    const z = Math.max(-c.hw + 0.12, Math.min(c.hw - 0.12, zRaw))
     const v = roundVent(M)
-    v.position.set(x0 - 0.435, dh - 0.07 + (i === 1 || i === 2 ? -0.02 : 0), z)
-    v.rotation.y = -Math.PI / 2 - 0.0
-    v.rotation.x = 0
-    v.rotation.set(0, -Math.PI / 2, 0)
-    v.rotateX(0)
-    v.position.x = x0 - 0.43
-    v.rotation.z = 0
+    v.position.set(x0 - 0.464, dh - 0.088, z)
     v.rotation.order = 'YXZ'
-    v.rotation.x = -0.25
+    v.rotation.set(0, -Math.PI / 2, -0.18)
     root.add(v)
-  })
-  // gauge pod on passenger side
-  const pod = mesh(new THREE.BoxGeometry(0.1, 0.075, 0.26), M.carbonDash, 'GaugePod')
-  pod.position.set(x0 - 0.3, dh + 0.045, 0.25)
-  root.add(pod)
-  ;['OIL', 'TURBO', 'WATER'].forEach((l, i) => {
-    const gg = gauge(M, l)
-    gg.position.set(x0 - 0.352, dh + 0.045, 0.16 + i * 0.09)
-    gg.rotation.y = -Math.PI / 2
-    root.add(gg)
-  })
-  // switch panels
-  const sp = switchPanel(M, 5)
-  sp.position.set(x0 - 0.405, flo + 0.42, 0.0)
-  sp.rotation.set(0, 0, -0.35)
-  root.add(sp)
-  const sp2 = switchPanel(M, 3)
-  sp2.position.set(x0 - 0.37, dh - 0.145, dz - 0.5)
-  sp2.rotation.set(0, 0, -0.1)
-  root.add(sp2)
+  }
 
   // ======================================================================
-  // DYNAMIC FRONT-OF-CABIN UPGRADE: stitched leather dash skin, carbon sweep with ambient light,
-  // alcantara A-pillars, shift-light bar, centre media display, passenger grab handle
+  // SERIOUS WRC RALLY1 DIGITAL CENTER CONSOLE, BACKLIT CAN-BUS KEYPAD & CO-DRIVER DISPLAY
   // ======================================================================
   {
     const ambCol = new THREE.Color(opts.ambient ?? 0x1b5be0)
-    const ledMat = (intensity = 2.4) => {
+    const ledMat = (intensity = 2.0) => {
       const m = M.ledAmbient.clone()
       m.emissive = ambCol.clone()
       m.emissiveIntensity = intensity
@@ -588,36 +551,35 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
     }
     const dashW = c.hw * 2 - 0.1
 
-    // 1) leather-skinned upper dash (driver + passenger zones) split by a carbon centre rib
-    const skinDepth = 0.3
+    // 1) Leather-skinned upper dash (driver + passenger zones) split by a carbon centre rib
+    const skinDepth = 0.29
     for (const [zc, zw, tag] of [
       [-(c.hw * 0.5 - 0.02), c.hw - 0.2, 'Driver'],
       [c.hw * 0.5 - 0.02, c.hw - 0.2, 'Passenger'],
     ] as [number, number, string][]) {
-      const sk = extrudeShape(roundedRect(skinDepth, zw, 0.05), 0.012, 0.007, 8)
+      const sk = extrudeShape(roundedRect(skinDepth, zw, 0.045), 0.01, 0.006, 8)
       sk.rotateX(-Math.PI / 2)
       const skin = mesh(sk, M.dashLeather, `Dash_LeatherSkin_${tag}`)
-      skin.position.set(x0 - 0.16, dh + 0.027, zc)
+      skin.position.set(x0 - 0.155, dh + 0.026, zc)
       root.add(skin)
-      // double contrast stitch along the skin edge
-      for (const inset of [0.018, 0.03]) {
+      for (const inset of [0.018, 0.028]) {
         const hz = zw / 2 - inset
         const hx = skinDepth / 2 - inset
-        const sp: V3[] = [
-          [x0 - 0.16 - hx, dh + 0.0415, zc - hz],
-          [x0 - 0.16 + hx, dh + 0.0415, zc - hz],
-          [x0 - 0.16 + hx, dh + 0.0415, zc + hz],
-          [x0 - 0.16 - hx, dh + 0.0415, zc + hz],
-          [x0 - 0.16 - hx, dh + 0.0415, zc - hz],
+        const spPts: V3[] = [
+          [x0 - 0.155 - hx, dh + 0.039, zc - hz],
+          [x0 - 0.155 + hx, dh + 0.039, zc - hz],
+          [x0 - 0.155 + hx, dh + 0.039, zc + hz],
+          [x0 - 0.155 - hx, dh + 0.039, zc + hz],
+          [x0 - 0.155 - hx, dh + 0.039, zc - hz],
         ]
-        root.add(mesh(bentTube(sp, 0.0013, 0.03, 4, 90), opts.harnessRed ? M.harnessRed : M.thread, `Dash_Stitch_${tag}`))
+        root.add(mesh(bentTube(spPts, 0.0011, 0.03, 4, 90), opts.harnessRed ? M.harnessRed : M.thread, `Dash_Stitch_${tag}`))
       }
     }
-    const rib = mesh(new THREE.BoxGeometry(skinDepth, 0.02, 0.07), M.carbonGloss, 'Dash_CarbonRib')
-    rib.position.set(x0 - 0.16, dh + 0.03, 0)
+    const rib = mesh(new THREE.BoxGeometry(skinDepth, 0.018, 0.065), M.carbonGloss, 'Dash_CarbonRib')
+    rib.position.set(x0 - 0.155, dh + 0.029, 0)
     root.add(rib)
 
-    // 2) swooping carbon trim across the lower dash face, with a glowing ambient LED line below it
+    // 2) Sleek carbon lower dash trim + subtle recessed ambient LED fibre-optic line
     {
       const sw = new THREE.Shape()
       const hz = dashW / 2 - 0.04
@@ -625,38 +587,37 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
       for (let i = 0; i <= N; i++) {
         const u = i / N
         const z = -hz + 2 * hz * u
-        const y = 0.022 + 0.014 * Math.sin(u * Math.PI * 2 + 0.6) + 0.02 * Math.pow(Math.abs(u - 0.5) * 2, 2)
+        const y = 0.018 + 0.01 * Math.sin(u * Math.PI * 2 + 0.6)
         if (i === 0) sw.moveTo(z, y)
         else sw.lineTo(z, y)
       }
       for (let i = N; i >= 0; i--) {
         const u = i / N
         const z = -hz + 2 * hz * u
-        sw.lineTo(z, -0.022 + 0.01 * Math.sin(u * Math.PI * 2 + 0.6))
+        sw.lineTo(z, -0.018 + 0.008 * Math.sin(u * Math.PI * 2 + 0.6))
       }
       const swg = new THREE.ExtrudeGeometry(sw, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 2, curveSegments: 6 })
-      swg.rotateY(-Math.PI / 2) // shape x -> z across the cabin, extrusion -> x
+      swg.rotateY(-Math.PI / 2)
       swg.translate(-0.006, 0, 0)
       const swoosh = mesh(swg, M.carbonGloss, 'Dash_CarbonSweep')
-      swoosh.position.set(x0 - 0.446, dh - 0.168, 0)
+      swoosh.position.set(x0 - 0.456, dh - 0.168, 0)
       swoosh.rotation.z = 0.12
       root.add(swoosh)
-      const led = mesh(new THREE.BoxGeometry(0.006, 0.006, dashW - 0.1), ledMat(2.6), 'Dash_AmbientLED')
-      led.position.set(x0 - 0.458, dh - 0.2, 0)
+      const led = mesh(new THREE.BoxGeometry(0.004, 0.004, dashW - 0.12), ledMat(1.8), 'Dash_AmbientLED')
+      led.position.set(x0 - 0.466, dh - 0.194, 0)
       led.rotation.z = 0.12
       led.castShadow = false
       root.add(led)
-      // glowing footwell strips under the dash
       for (const sgn of [-1, 1]) {
-        const fl = mesh(new THREE.BoxGeometry(0.28, 0.005, 0.008), ledMat(1.8), 'Footwell_AmbientLED')
-        fl.position.set(x0 - 0.3, flo + 0.2, sgn * (c.hw - 0.12))
+        const fl = mesh(new THREE.BoxGeometry(0.24, 0.004, 0.007), ledMat(1.2), 'Footwell_AmbientLED')
+        fl.position.set(x0 - 0.3, flo + 0.19, sgn * (c.hw - 0.12))
         fl.rotation.z = -0.5
         fl.castShadow = false
         root.add(fl)
       }
     }
 
-    // 3) alcantara-wrapped A-pillars + roof-header (suede)
+    // 3) Alcantara-wrapped A-pillars + roof-header (suede)
     for (const sgn of [-1, 1]) {
       const a0 = new THREE.Vector3(c.xa - 0.07, dh + 0.01, sgn * (c.hw - 0.04))
       const a1 = new THREE.Vector3(c.xb - 0.07, c.roofY - 0.035, sgn * (c.wRoof + 0.015))
@@ -668,50 +629,120 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
     header.name = 'Roof_Header_Alcantara'
     root.add(header)
 
-    // 4) RPM shift-light bar above the instrument cluster (animated by the drive controller)
+    // 4) Integrated 12-LED FIA RPM Shift-Light Array housed inside a CNC aluminum bar on top of the driver binnacle!
+    const shiftBarBody = mesh(new THREE.BoxGeometry(0.022, 0.018, 0.275), M.glossBlack, 'ShiftLight_Housing')
+    shiftBarBody.position.set(x0 - 0.415, dh + 0.149, dz)
+    shiftBarBody.rotation.z = -0.16
+    root.add(shiftBarBody)
     const leds: { mat: THREE.MeshStandardMaterial; t: number }[] = []
-    const colors = [0x22d65a, 0x22d65a, 0x22d65a, 0x22d65a, 0xffb300, 0xffb300, 0xffb300, 0xff2020, 0xff2020, 0xff2020]
+    const colors = [0x00e5a3, 0x00e5a3, 0x00e5a3, 0x00e5a3, 0xffb800, 0xffb800, 0xffb800, 0xffb800, 0xff2028, 0xff2028, 0xff2028, 0x3898ff]
     colors.forEach((col, i) => {
-      const m = new THREE.MeshStandardMaterial({ color: 0x151515, emissive: col, emissiveIntensity: 0.04, roughness: 0.4 })
+      const m = new THREE.MeshStandardMaterial({ color: 0x101318, emissive: col, emissiveIntensity: 0.12, roughness: 0.3 })
       m.name = 'MI_ShiftLight_LED'
-      const l = mesh(new THREE.BoxGeometry(0.008, 0.011, 0.02), m, 'ShiftLight_LED')
-      l.position.set(x0 - 0.428, dh + 0.132, dz + (i - (colors.length - 1) / 2) * 0.026)
-      l.rotation.z = -0.2
+      const l = mesh(new THREE.BoxGeometry(0.006, 0.01, 0.016), m, 'ShiftLight_LED')
+      l.position.set(x0 - 0.425, dh + 0.149, dz + (i - (colors.length - 1) / 2) * 0.021)
+      l.rotation.z = -0.16
       l.castShadow = false
       root.add(l)
       leds.push({ mat: m, t: (i + 1) / colors.length })
     })
     root.userData.shiftLeds = leds
 
-    // 5) centre media display on a floating mount
+    // 5) Driver-Angled Center WRC Multi-Function Digital Console + Backlit 12-Button CAN-Bus Keypad Tower!
+    // (Replaces the old duplicated cluster + empty 3-circle box!)
     {
-      const grp = new THREE.Group()
-      grp.name = 'Center_Display'
-      const body = mesh(new THREE.BoxGeometry(0.022, 0.1, 0.19), M.glossBlack, 'CenterDisplay_Body')
-      const scrM = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.17, 0.082),
-        new THREE.MeshStandardMaterial({ map: screenTex('cluster'), emissive: 0xffffff, emissiveMap: screenTex('cluster'), emissiveIntensity: 1.0, roughness: 0.25 }),
+      const tower = new THREE.Group()
+      tower.name = 'Center_DigitalConsole'
+      tower.position.set(x0 - 0.445, dh - 0.015, 0.025)
+      tower.rotation.order = 'YXZ'
+      tower.rotation.y = 0.22 // angled 12.6° toward driver!
+
+      // Sculpted carbon center bezel housing the 8.4" Chassis/ECU/AWD OLED Display
+      const dispPod = mesh(new THREE.BoxGeometry(0.038, 0.145, 0.235), M.carbonGloss, 'CenterDisplay_Housing')
+      dispPod.position.set(0, 0.078, 0)
+      dispPod.rotation.z = -0.18
+      const dispFrame = mesh(new THREE.BoxGeometry(0.01, 0.136, 0.224), M.glossBlack, 'CenterDisplay_Bezel')
+      dispFrame.position.set(-0.017, 0.078, 0)
+      dispFrame.rotation.z = -0.18
+      const dispScr = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.208, 0.12),
+        new THREE.MeshStandardMaterial({
+          map: screenTex('center'),
+          emissive: 0xffffff,
+          emissiveMap: screenTex('center'),
+          emissiveIntensity: 1.05,
+          roughness: 0.2,
+        }),
       )
-      scrM.rotation.y = -Math.PI / 2
-      scrM.position.x = -0.0115
-      grp.add(body, scrM)
-      grp.position.set(x0 - 0.3, dh + 0.1, 0.02)
-      grp.rotation.set(0, 0.08, -0.2)
-      root.add(grp)
-      root.add(cylBetween(new THREE.Vector3(x0 - 0.3, dh + 0.04, 0.02), new THREE.Vector3(x0 - 0.3, dh + 0.065, 0.02), 0.009, M.aluminiumDark))
+      dispScr.name = 'CenterDisplay_Screen'
+      dispScr.rotation.order = 'ZYX'
+      dispScr.rotation.z = -0.18
+      dispScr.rotation.y = -Math.PI / 2
+      dispScr.position.set(-0.0228, 0.078, 0)
+      const dispGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.208, 0.12), M.lensClear)
+      dispGlass.rotation.copy(dispScr.rotation)
+      dispGlass.position.set(-0.0245, 0.078, 0)
+      dispGlass.castShadow = false
+      tower.add(dispPod, dispFrame, dispScr, dispGlass)
+
+      // Slanted Carbon Switchgear Bridge housing the 12-button backlit FIA CAN-Bus Membrane Keypad + 3 Rotary Dials + Master Kill!
+      const keyPod = new THREE.Group()
+      keyPod.name = 'Center_SwitchgearBridge'
+      keyPod.position.set(-0.028, -0.095, 0)
+      keyPod.rotation.z = -0.44
+      const keyHousing = mesh(new THREE.BoxGeometry(0.042, 0.175, 0.225), M.carbonDash, 'Keypad_CarbonBox')
+      const keyPanel = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.195, 0.125),
+        new THREE.MeshStandardMaterial({
+          map: keypadTex(),
+          emissive: 0xffffff,
+          emissiveMap: keypadTex(),
+          emissiveIntensity: 0.92,
+          roughness: 0.32,
+        }),
+      )
+      keyPanel.name = 'CANBus_MembraneKeypad'
+      keyPanel.rotation.y = -Math.PI / 2
+      keyPanel.position.set(-0.0218, 0.015, 0)
+      keyPod.add(keyHousing, keyPanel)
+
+      // 3 Tactile CNC Anodized Rotary Map Dials + Red Guarded Master Battery Kill Switch along bottom of keypad
+      for (const [rz, col] of [
+        [-0.072, 0x00d4ff],
+        [-0.024, 0xffb800],
+        [0.024, 0x00e5a3],
+      ] as [number, number][]) {
+        const ring = mesh(new THREE.CylinderGeometry(0.012, 0.013, 0.006, 20), new THREE.MeshStandardMaterial({ color: col, metalness: 0.6, roughness: 0.3, emissive: col, emissiveIntensity: 0.3 }), 'Console_RotaryRing')
+        ring.rotation.z = Math.PI / 2
+        ring.position.set(-0.022, -0.066, rz)
+        const dial = mesh(new THREE.CylinderGeometry(0.009, 0.01, 0.014, 16), M.aluminiumDark, 'Console_RotaryKnob')
+        dial.rotation.z = Math.PI / 2
+        dial.position.set(-0.027, -0.066, rz)
+        keyPod.add(ring, dial)
+      }
+      // FIA Red Guarded Master Cutoff Switch on right corner
+      const killGuard = mesh(new THREE.BoxGeometry(0.018, 0.028, 0.026), M.switchRed, 'FIA_MasterKill_Guard')
+      killGuard.position.set(-0.025, -0.066, 0.074)
+      const killToggle = mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.022, 10), M.chrome, 'FIA_MasterKill_Toggle')
+      killToggle.rotation.z = Math.PI / 2 + 0.25
+      killToggle.position.set(-0.034, -0.066, 0.074)
+      keyPod.add(killGuard, killToggle)
+
+      tower.add(keyPod)
+      root.add(tower)
     }
 
-    // 6) co-driver grab handle on the dash (leather strap on alu mounts)
+    // 6) Co-driver grab handle on the dash (leather strap on CNC alu mounts, positioned cleanly proud of front dash!)
     {
-      const z = c.hw - 0.2
-      const strap = mesh(new THREE.BoxGeometry(0.05, 0.016, 0.2), M.wheelLeather, 'Dash_GripStrap')
-      strap.position.set(x0 - 0.37, dh - 0.1, z)
+      const z = c.hw - 0.19
+      const strap = mesh(new THREE.BoxGeometry(0.024, 0.018, 0.18), M.wheelLeather, 'Dash_GripStrap')
+      strap.position.set(x0 - 0.478, dh - 0.145, z)
       strap.rotation.z = 0.12
       root.add(strap)
-      for (const dzz of [-0.1, 0.1]) {
-        const mnt = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.03, 12), M.aluminiumDark, 'GripStrap_Mount')
+      for (const dzz of [-0.085, 0.085]) {
+        const mnt = mesh(new THREE.CylinderGeometry(0.01, 0.011, 0.028, 14), M.aluminiumDark, 'GripStrap_Mount')
         mnt.rotation.z = Math.PI / 2
-        mnt.position.set(x0 - 0.352, dh - 0.1, z + dzz)
+        mnt.position.set(x0 - 0.462, dh - 0.145, z + dzz)
         root.add(mnt)
       }
     }
@@ -744,7 +775,7 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
     const rvm = new THREE.Group()
     rvm.name = 'Interior_RearviewMirror'
     const stalk = cylBetween(new THREE.Vector3(c.xb + 0.02, c.roofY - 0.025, 0), new THREE.Vector3(c.xb + 0.04, c.roofY - 0.105, 0), 0.006, M.plasticTrim)
-    const bodyM = mesh(new THREE.BoxGeometry(0.026, 0.056, 0.215), M.plasticTrim, 'Rearview_Housing')
+    const bodyM = mesh(new THREE.BoxGeometry(0.026, 0.056, 0.215), M.glossBlack, 'Rearview_Housing')
     bodyM.position.set(c.xb + 0.04, c.roofY - 0.115, 0)
     bodyM.rotation.y = 0.08 // angled slightly toward driver
     const glassM = mesh(new THREE.PlaneGeometry(0.202, 0.046), M.mirror, 'Rearview_MirrorGlass')
@@ -754,22 +785,56 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
     root.add(rvm)
   }
 
-  // ------- Co-Driver Rally Computer (Terratrip GPS/Pace-Note Display)
+  // ------- Co-Driver FIA Rally Computer (Monit / Terratrip OLED Display mounted PROUD on CNC Carbon Bracket — ZERO dash clipping!)
   {
     const trip = new THREE.Group()
     trip.name = 'CoDriver_RallyComputer'
-    const caseM = mesh(new THREE.BoxGeometry(0.035, 0.085, 0.16), M.interiorPlastic, 'Trip_Body')
+    const caseM = mesh(new THREE.BoxGeometry(0.026, 0.105, 0.185), M.carbonGloss, 'Trip_Body')
+    const bezelM = mesh(new THREE.BoxGeometry(0.008, 0.098, 0.176), M.glossBlack, 'Trip_Bezel')
+    bezelM.position.x = -0.014
     const scrM = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.14, 0.066),
-      new THREE.MeshStandardMaterial({ map: screenTex('telemetry'), emissive: 0xffffff, emissiveMap: screenTex('telemetry'), emissiveIntensity: 0.95, roughness: 0.25 }),
+      new THREE.PlaneGeometry(0.162, 0.084),
+      new THREE.MeshStandardMaterial({
+        map: screenTex('telemetry'),
+        emissive: 0xffffff,
+        emissiveMap: screenTex('telemetry'),
+        emissiveIntensity: 1.0,
+        roughness: 0.2,
+      }),
     )
     scrM.name = 'Trip_Screen'
     scrM.rotation.y = -Math.PI / 2
-    scrM.position.x = -0.0185
-    trip.add(caseM, scrM)
-    trip.position.set(x0 - 0.39, dh - 0.03, -dz * 0.92)
-    trip.rotation.z = -0.15
+    scrM.position.x = -0.0188
+    const glassM = new THREE.Mesh(new THREE.PlaneGeometry(0.162, 0.084), M.lensClear)
+    glassM.rotation.y = -Math.PI / 2
+    glassM.position.x = -0.0202
+    glassM.castShadow = false
+    // 4 tactile reset/split buttons along left edge of rally computer
+    for (let k = 0; k < 4; k++) {
+      const b = mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.006, 12), k === 0 ? M.switchRed : M.aluminium, 'Trip_Button')
+      b.rotation.z = Math.PI / 2
+      b.position.set(-0.019, 0.032 - k * 0.021, -0.084)
+      trip.add(b)
+    }
+    trip.add(caseM, bezelM, scrM, glassM)
+    // Positioned at x0 - 0.492, dh + 0.038 (completely clear in front & above the passenger dash curve!)
+    const tripZ = Math.min(c.hw - 0.22, -dz * 0.86)
+    trip.position.set(x0 - 0.488, dh + 0.038, tripZ)
+    trip.rotation.order = 'YXZ'
+    trip.rotation.y = -0.1
+    trip.rotation.z = -0.16
     root.add(trip)
+    // Twin CNC anodized mounting struts from passenger dash top into back of CoDriver_RallyComputer
+    for (const szOff of [-0.055, 0.055]) {
+      root.add(
+        cylBetween(
+          new THREE.Vector3(x0 - 0.39, dh + 0.015, tripZ + szOff),
+          new THREE.Vector3(x0 - 0.475, dh + 0.035, tripZ + szOff),
+          0.0065,
+          M.aluminiumDark,
+        ),
+      )
+    }
   }
 
   // ------- pedals

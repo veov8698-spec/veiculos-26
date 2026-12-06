@@ -2,6 +2,315 @@ import * as THREE from 'three'
 import type { BuiltCar } from './car'
 import { groundTex } from './tex'
 import { decalBanner } from './ext'
+import type { TireFlexUniforms } from './wheel'
+
+/** Procedural WebAudio WRC Rally1 Engine, Turbo Spool, Nitro Jet & Explosive Anti-Lag Crackle ('Estralo') Synth */
+class RallyAudio {
+  private ctx: AudioContext | null = null
+  private master: GainNode | null = null
+  private osc1: OscillatorNode | null = null
+  private osc2: OscillatorNode | null = null
+  private engGain: GainNode | null = null
+  private engFilter: BiquadFilterNode | null = null
+  private turboOsc: OscillatorNode | null = null
+  private turboGain: GainNode | null = null
+  private nitroGain: GainNode | null = null
+  private noiseBuf: AudioBuffer | null = null
+  private clipCurve: Float32Array<ArrayBuffer> | null = null
+
+  ensure() {
+    try {
+      if (!this.ctx) {
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+        if (!AC) return
+        const ctx = new AC()
+        this.ctx = ctx
+        const master = ctx.createGain()
+        master.gain.value = 0.28
+        master.connect(ctx.destination)
+        this.master = master
+
+        // Reusable 1.2s white-noise buffer + soft-clip overdrive curve for gunshot ALS pops & nitro jet
+        const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 1.2), ctx.sampleRate)
+        const ch = buf.getChannelData(0)
+        for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1
+        this.noiseBuf = buf
+
+        const curve = new Float32Array(new ArrayBuffer(256 * 4))
+        for (let i = 0; i < 256; i++) {
+          const x = (i / 128) - 1
+          curve[i] = Math.tanh(x * 4.5)
+        }
+        this.clipCurve = curve
+
+        // 1.6L Turbo WRC Rally1 4-Cylinder Engine Note
+        const engFilter = ctx.createBiquadFilter()
+        engFilter.type = 'lowpass'
+        engFilter.frequency.value = 320
+        engFilter.Q.value = 2.4
+        const engGain = ctx.createGain()
+        engGain.gain.value = 0.0
+        engFilter.connect(engGain)
+        engGain.connect(master)
+
+        const osc1 = ctx.createOscillator()
+        osc1.type = 'sawtooth'
+        osc1.frequency.value = 55
+        const osc2 = ctx.createOscillator()
+        osc2.type = 'square'
+        osc2.frequency.value = 27.5
+        const g2 = ctx.createGain()
+        g2.gain.value = 0.45
+        osc1.connect(engFilter)
+        osc2.connect(g2)
+        g2.connect(engFilter)
+        osc1.start()
+        osc2.start()
+        this.osc1 = osc1
+        this.osc2 = osc2
+        this.engFilter = engFilter
+        this.engGain = engGain
+
+        // Garrett WRC Turbocharger Compressor Whistle
+        const turboOsc = ctx.createOscillator()
+        turboOsc.type = 'sine'
+        turboOsc.frequency.value = 2200
+        const turboGain = ctx.createGain()
+        turboGain.gain.value = 0.0
+        turboOsc.connect(turboGain)
+        turboGain.connect(master)
+        turboOsc.start()
+        this.turboOsc = turboOsc
+        this.turboGain = turboGain
+
+        // Pressurized Nitro / Anti-Lag Jet Roar Loop
+        const nSrc = ctx.createBufferSource()
+        nSrc.buffer = buf
+        nSrc.loop = true
+        const nFilt = ctx.createBiquadFilter()
+        nFilt.type = 'bandpass'
+        nFilt.frequency.value = 580
+        nFilt.Q.value = 0.75
+        const nitroGain = ctx.createGain()
+        nitroGain.gain.value = 0.0
+        nSrc.connect(nFilt)
+        nFilt.connect(nitroGain)
+        nitroGain.connect(master)
+        nSrc.start()
+        this.nitroGain = nitroGain
+      }
+      if (this.ctx.state === 'suspended') void this.ctx.resume()
+    } catch {
+      // Ignore audio policy restrictions gracefully
+    }
+  }
+
+  update(rpm: number, throttle: number, boost: number, nitro: boolean) {
+    if (!this.ctx || !this.engGain || !this.osc1 || !this.osc2 || !this.engFilter || !this.turboOsc || !this.turboGain || !this.nitroGain) return
+    try {
+      const t = this.ctx.currentTime
+      const f0 = Math.max(36, (rpm / 60) * 2) // 4-cylinder firing frequency
+      this.osc1.frequency.setTargetAtTime(f0, t, 0.025)
+      this.osc2.frequency.setTargetAtTime(f0 * 0.502, t, 0.025)
+      this.engFilter.frequency.setTargetAtTime(220 + (rpm / 8200) * 1450 + throttle * 520, t, 0.03)
+      this.engGain.gain.setTargetAtTime(0.08 + throttle * 0.14 + (rpm / 8200) * 0.08, t, 0.04)
+
+      const bNorm = Math.max(0, boost / 2.2)
+      this.turboOsc.frequency.setTargetAtTime(1900 + bNorm * 3400, t, 0.04)
+      this.turboGain.gain.setTargetAtTime(bNorm * 0.028, t, 0.05)
+      this.nitroGain.gain.setTargetAtTime(nitro ? 0.24 : 0.0, t, 0.035)
+    } catch {
+      // no-op
+    }
+  }
+
+  /** Fires an explosive WRC Anti-Lag gunshot backfire ('estralo'): sharp metallic crack + deep cannon thump! */
+  triggerEstralo(strength = 1) {
+    if (!this.ctx || !this.master || !this.noiseBuf || !this.clipCurve || this.ctx.state !== 'running') return
+    try {
+      const ctx = this.ctx
+      const now = ctx.currentTime
+      const amp = Math.min(1.35, Math.max(0.35, strength))
+
+      // 1) High-SPL Exhaust Nozzle Crack (overdriven bandpass transient)
+      const nSrc = ctx.createBufferSource()
+      nSrc.buffer = this.noiseBuf
+      nSrc.playbackRate.value = 0.85 + Math.random() * 0.5
+      const bp = ctx.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.frequency.setValueAtTime(1200 + Math.random() * 1300, now)
+      bp.Q.value = 1.15
+      const shaper = ctx.createWaveShaper()
+      shaper.curve = this.clipCurve
+      const cGain = ctx.createGain()
+      cGain.gain.setValueAtTime(0.001, now)
+      cGain.gain.linearRampToValueAtTime(0.62 * amp, now + 0.002)
+      cGain.gain.exponentialRampToValueAtTime(0.002, now + 0.055 + Math.random() * 0.035)
+      nSrc.connect(bp)
+      bp.connect(shaper)
+      shaper.connect(cGain)
+      cGain.connect(this.master)
+      nSrc.start(now, Math.random() * 0.6, 0.11)
+
+      // 2) Hollow Titanium Pipe Cannon Thump (150 Hz -> 42 Hz pressure wave)
+      const thump = ctx.createOscillator()
+      thump.type = 'triangle'
+      thump.frequency.setValueAtTime(140 + Math.random() * 45, now)
+      thump.frequency.exponentialRampToValueAtTime(38, now + 0.075)
+      const tGain = ctx.createGain()
+      tGain.gain.setValueAtTime(0.55 * amp, now)
+      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085)
+      thump.connect(tGain)
+      tGain.connect(this.master)
+      thump.start(now)
+      thump.stop(now + 0.09)
+    } catch {
+      // no-op
+    }
+  }
+
+  silence() {
+    if (!this.ctx) return
+    try {
+      const t = this.ctx.currentTime
+      this.engGain?.gain.setTargetAtTime(0, t, 0.03)
+      this.turboGain?.gain.setTargetAtTime(0, t, 0.03)
+      this.nitroGain?.gain.setTargetAtTime(0, t, 0.02)
+    } catch {
+      // no-op
+    }
+  }
+}
+
+interface ExhaustPlume {
+  group: THREE.Group
+  tip: THREE.Object3D
+  uTime: { value: number }
+  uJet: { value: number }
+  uPop: { value: number }
+}
+
+/** Builds a two-stage volumetric WRC Afterburner / Anti-Lag plume: blue Mach shock-diamond core + turbulent orange fireball! */
+function buildAfterburnerPlume(): Omit<ExhaustPlume, 'tip'> {
+  const group = new THREE.Group()
+  group.name = 'WRC_AfterburnerPlume'
+  const uTime = { value: 0 }
+  const uJet = { value: 0 }
+  const uPop = { value: 0 }
+
+  // Stage 1: Stoichiometric High-Temp Blue-White Plasma Core + Supersonic Mach Shock Diamonds
+  const coreGeo = new THREE.CylinderGeometry(0.014, 0.038, 0.42, 18, 12, true)
+  coreGeo.rotateZ(-Math.PI / 2) // base (r=0.038) at x=0, tip (r=0.014) at +x!
+  coreGeo.translate(0.22, 0, 0)
+  const coreMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime, uJet, uPop },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uJet;
+      uniform float uPop;
+      varying vec2 vUv;
+      void main() {
+        float along = vUv.y; // 0 at exhaust mouth -> 1 at outer tip
+        float pwr = clamp(uJet + uPop * 0.85, 0.0, 1.4);
+        if (pwr < 0.01) discard;
+        // Supersonic Mach shock-diamond standing pressure rings!
+        float diamonds = pow(max(0.0, cos(along * 22.0 - uTime * 46.0)), 6.0) * (1.0 - along);
+        float env = pow(1.0 - along, 1.45) * smoothstep(0.0, 0.08, along);
+        vec3 throat = vec3(0.85, 1.55, 3.4);
+        vec3 cobalt = vec3(0.12, 0.55, 2.6);
+        vec3 col = mix(throat, cobalt, smoothstep(0.0, 0.55, along)) + throat * diamonds * 0.95;
+        float alpha = clamp((env * 0.9 + diamonds * 0.5) * pwr, 0.0, 1.0);
+        gl_FragColor = vec4(col * pwr, alpha);
+      }
+    `,
+  })
+  const coreMesh = new THREE.Mesh(coreGeo, coreMat)
+  coreMesh.frustumCulled = false
+  group.add(coreMesh)
+
+  // Stage 2: Secondary Hydrocarbon Diffusion Orange/Gold Fireball & Turbulent Plume
+  const plumeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime, uJet, uPop },
+    vertexShader: `
+      uniform float uTime;
+      uniform float uPop;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float along = uv.y;
+        float flutter = sin(along * 14.0 - uTime * 52.0) * 0.018 * along * (1.0 + uPop * 1.6);
+        p.y += flutter;
+        p.z += cos(along * 12.0 - uTime * 47.0) * 0.018 * along * (1.0 + uPop * 1.6);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uJet;
+      uniform float uPop;
+      varying vec2 vUv;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vnoise(vec2 p){
+        vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
+        return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
+      }
+      void main() {
+        float along = vUv.y;
+        float pwr = clamp(uJet * 0.9 + uPop * 1.35, 0.0, 1.6);
+        if (pwr < 0.01) discard;
+        float n = vnoise(vec2(vUv.x * 9.0, along * 7.5 - uTime * 28.0)) * 0.65
+                + vnoise(vec2(vUv.x * 19.0 + 3.1, along * 16.0 - uTime * 44.0)) * 0.35;
+        float reach = clamp(0.48 + uJet * 0.45 + uPop * 0.48, 0.25, 1.0);
+        // Start orange diffusion plume slightly further out (along > 0.18) so the blue Mach shock-diamond core at the nozzle stays 100% visible!
+        float mask = smoothstep(0.14, 0.32, along) * (1.0 - smoothstep(reach * 0.48, reach, along + (n - 0.5) * 0.28));
+        vec3 yellowHot = vec3(1.85, 1.25, 0.35);
+        vec3 rallyOrange = vec3(1.75, 0.48, 0.04);
+        vec3 deepCrimson = vec3(1.05, 0.09, 0.01);
+        vec3 col = mix(yellowHot, rallyOrange, smoothstep(0.18, 0.52, along));
+        col = mix(col, deepCrimson, smoothstep(0.52, 0.9, along));
+        float alpha = clamp(mask * (0.42 + 0.58 * n) * pwr, 0.0, 0.92);
+        gl_FragColor = vec4(col * (0.68 + 0.38 * uPop), alpha);
+      }
+    `,
+  })
+
+  const coneOuter = new THREE.CylinderGeometry(0.072, 0.036, 0.76, 18, 16, true)
+  coneOuter.rotateZ(-Math.PI / 2)
+  coneOuter.translate(0.41, 0, 0)
+  const outerMesh = new THREE.Mesh(coneOuter, plumeMat)
+  outerMesh.frustumCulled = false
+  group.add(outerMesh)
+
+  // Crossed longitudinal flame-tongue planes so profile from side/rear has ragged volumetric tongues
+  const crossGeo = new THREE.PlaneGeometry(0.15, 0.78, 4, 14)
+  crossGeo.rotateZ(-Math.PI / 2)
+  crossGeo.translate(0.42, 0, 0)
+  for (const rx of [0, Math.PI / 2]) {
+    const fin = new THREE.Mesh(crossGeo, plumeMat)
+    fin.rotation.x = rx
+    fin.frustumCulled = false
+    group.add(fin)
+  }
+
+  group.visible = false
+  return { group, uTime, uJet, uPop }
+}
 
 export type DriveCam = 'chase' | 'low' | 'suspension' | 'cockpit'
 
@@ -74,14 +383,24 @@ export class DriveController {
   wheelSpin = 0
   private prevBump = 0
   private rough = 0
-  private flameMeshes: THREE.Mesh[] = []
+  private plumes: ExhaustPlume[] = []
+  private sparkPool: { mesh: THREE.Mesh; life: number; max: number; vel: THREE.Vector3 }[] = []
+  private sparkIdx = 0
+  private exhaustLight = new THREE.PointLight(0xff7720, 0, 5.5, 1.5)
+  private audio = new RallyAudio()
   private flameTimer = 0
+  private popBurst = 0
+  private alsOverrunTimer = 0
+  private nextPopCooldown = 0
+  private prevThrottle = 0
   private prevGear = 1
 
   constructor(private scene: THREE.Scene) {
     this.track.name = 'Rally_ProvingGround'
     this.track.visible = false
     this.buildTrack()
+    this.exhaustLight.castShadow = false
+    this.track.add(this.exhaustLight)
     this.scene.add(this.track)
   }
 
@@ -193,7 +512,7 @@ export class DriveController {
       this.track.add(cone)
     }
 
-    // Tire smoke / gravel dust particle pool
+    // Tire smoke / gravel dust particle pool + incandescent anti-lag exhaust sparks
     const puffGeo = new THREE.SphereGeometry(0.22, 10, 8)
     for (let i = 0; i < 48; i++) {
       const pm = new THREE.MeshBasicMaterial({ color: 0xd8dce2, transparent: true, opacity: 0, depthWrite: false })
@@ -201,6 +520,20 @@ export class DriveController {
       m.visible = false
       this.track.add(m)
       this.smokePool.push({ mesh: m, life: 0, max: 1, vel: new THREE.Vector3() })
+    }
+    const sparkGeo = new THREE.BoxGeometry(0.14, 0.016, 0.016)
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xffd255,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    for (let i = 0; i < 40; i++) {
+      const sm = new THREE.Mesh(sparkGeo, sparkMat)
+      sm.visible = false
+      this.track.add(sm)
+      this.sparkPool.push({ mesh: sm, life: 0, max: 0.25, vel: new THREE.Vector3() })
     }
   }
 
@@ -229,8 +562,12 @@ export class DriveController {
   }
 
   setVirtualKey(code: string, down: boolean) {
-    if (down) this.virtualKeys.add(code)
-    else this.virtualKeys.delete(code)
+    if (down) {
+      this.audio.ensure()
+      this.virtualKeys.add(code)
+    } else {
+      this.virtualKeys.delete(code)
+    }
   }
 
   cycleCamera(): DriveCam {
@@ -288,21 +625,44 @@ export class DriveController {
   }
 
   private attachExhaustFlames(car: BuiltCar) {
-    this.flameMeshes.forEach((f) => f.parent?.remove(f))
-    this.flameMeshes = []
-    const flameGeo = new THREE.ConeGeometry(0.042, 0.28, 12)
-    flameGeo.rotateZ(Math.PI / 2) // point along -x in world / +x in tip local? Wait: tip local +x points -x world!
-    flameGeo.rotateZ(Math.PI) // point along +x of Exhaust_Tip (= -x world, rearward out of mouth!)
-    const flameMat = new THREE.MeshBasicMaterial({ color: 0xff8818, transparent: true, opacity: 0.9 })
+    this.plumes.forEach((p) => p.group.parent?.remove(p.group))
+    this.plumes = []
     car.root.traverse((o) => {
       if (o.name === 'Exhaust_Tip') {
-        const fm = new THREE.Mesh(flameGeo, flameMat)
-        fm.position.set(0.22, 0, 0)
-        fm.visible = false
-        o.add(fm)
-        this.flameMeshes.push(fm)
+        const built = buildAfterburnerPlume()
+        o.add(built.group)
+        this.plumes.push({ ...built, tip: o })
       }
     })
+  }
+
+  private spawnSparks(count: number, cY: number, sY: number) {
+    if (this.plumes.length === 0) return
+    const wp = new THREE.Vector3()
+    for (let k = 0; k < count; k++) {
+      const src = this.plumes[Math.floor(Math.random() * this.plumes.length)]
+      src.tip.getWorldPosition(wp)
+      const sp = this.sparkPool[this.sparkIdx]
+      this.sparkIdx = (this.sparkIdx + 1) % this.sparkPool.length
+      sp.life = 0.001
+      sp.max = 0.16 + Math.random() * 0.18
+      sp.mesh.position.copy(wp)
+      sp.mesh.rotation.y = this.yaw + (Math.random() - 0.5) * 0.25
+      sp.mesh.visible = true
+      const jetSpeed = 16 + Math.random() * 14
+      sp.vel.set(
+        -cY * jetSpeed + (Math.random() - 0.5) * 3.2,
+        0.6 + Math.random() * 2.4,
+        sY * jetSpeed + (Math.random() - 0.5) * 3.2,
+      )
+    }
+  }
+
+  private fireAlsDetonation(strength: number, cY: number, sY: number) {
+    this.popBurst = Math.max(this.popBurst, strength)
+    this.flameTimer = Math.max(this.flameTimer, 0.095)
+    this.audio.triggerEstralo(strength)
+    this.spawnSparks(Math.round(3 + strength * 4), cY, sY)
   }
 
   start(car: BuiltCar | null) {
@@ -319,13 +679,17 @@ export class DriveController {
     this.track.visible = false
     this.keys.clear()
     this.virtualKeys.clear()
-    this.flameMeshes.forEach((f) => (f.visible = false))
+    this.plumes.forEach((p) => (p.group.visible = false))
+    this.sparkPool.forEach((s) => (s.mesh.visible = false))
+    this.exhaustLight.intensity = 0
+    this.audio.silence()
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
     if (car) this.syncResetVisuals(car)
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
+    this.audio.ensure()
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault()
     this.keys.add(e.code)
     if (e.code === 'KeyC' && !e.repeat) this.cycleCamera()
@@ -431,7 +795,7 @@ export class DriveController {
     while (g < 6 && absSpd0 > gearMax[g] * 0.92) g++
     if (g !== this.prevGear && absSpd0 > 4) {
       if (g > this.prevGear) this.shiftTimer = 0.11 + massF * 0.06 // torque cut: you feel every upshift
-      this.flameTimer = 0.14
+      this.fireAlsDetonation(1.15, cosY, sinY)
     }
     this.prevGear = g
     this.shiftTimer = Math.max(0, this.shiftTimer - dt)
@@ -587,8 +951,10 @@ export class DriveController {
     car.root.rotation.order = 'YZX'
     car.root.rotation.set(this.roll, this.yaw, -this.pitch)
 
-    // ------------------------------------------------------------------ wheels: planted on the ground while the body moves over them
+    // ------------------------------------------------------------------ wheels: planted on the ground with live per-corner pneumatic rubber squish!
     const wheelOmega = this.vxLocal / car.spec.tire.R
+    const sidewallH = Math.max(0.06, car.spec.tire.R - car.spec.tire.rim)
+    const baseSquish = clamp((m / 1300) * sidewallH * 0.165, 0.013, 0.024)
     let bumpSum = 0
     car.wheels.forEach((w, idx) => {
       const lx = w.position.x,
@@ -599,22 +965,37 @@ export class DriveController {
       const restY = w.userData.restY ?? car.spec.tire.R
       bumpSum += whGround - centerGround
 
+      // Per-corner vertical load factor (nose dive under braking, outside tire load under cornering, impact on landing)
+      const isFront = !!w.userData.isFront
+      const sd = w.userData.side ?? 1
+      const longTransfer = (isFront ? -1 : 1) * clamp(axG * 0.45, -0.5, 0.5)
+      const latTransfer = sd * clamp(ayG * 0.52, -0.6, 0.6)
+      const heaveImpact = clamp(-this.heaveVel * 0.22, -0.25, 0.75)
+      const loadMul = airborne ? 0 : clamp(1 + longTransfer + latTransfer + heaveImpact, 0.25, 1.85)
+      const targetDeflect = airborne ? 0 : clamp(baseSquish * loadMul, 0.004, 0.036)
+
+      const flex = w.userData.tireFlex as TireFlexUniforms | undefined
+      const curDeflect = flex ? lerp(flex.uDeflect.value, targetDeflect, 1 - Math.exp(-dt * 22)) : 0
+
       let suspTravel = 0
       if (airborne) {
         suspTravel = -0.08 // full coilover droop in mid-air
       } else {
-        // compensate body pitch / roll / heave so tyres stay on the ground: dive & lean become visible suspension travel
-        const comp = whGround - this.pos.y - this.heave + lx * this.pitch + lz * this.roll
-        suspTravel = clamp(comp, -0.1, 0.12)
+        // Plant flattened tire patch on whGround while body pitches/rolls/heaves above!
+        const comp = whGround - curDeflect * 0.88 - this.pos.y - this.heave + lx * this.pitch + lz * this.roll
+        suspTravel = clamp(comp, -0.11, 0.12)
       }
       w.position.y = lerp(w.position.y, restY + suspTravel, 1 - Math.exp(-dt * 26))
       if (car.suspGroups[idx]) car.suspGroups[idx].position.y = (w.position.y - restY) * 0.6
 
-      if (w.userData.isFront) w.rotation.y = this.steer
-      const sd = w.userData.side ?? 1
+      if (isFront) w.rotation.y = this.steer
       const driven = dyn.drive === 'awd' || (dyn.drive === 'rwd' && idx >= 2) || (dyn.drive === 'fwd' && idx < 2)
-      const omega = wheelOmega * (driven ? 1 + this.wheelSpin * 1.8 : 1) * (this.vxLocal >= 0 ? 1 : 1)
+      const omega = wheelOmega * (driven ? 1 + this.wheelSpin * 1.8 : 1)
       w.userData.spin.rotation.z -= sd * omega * dt
+      if (flex) {
+        flex.uDeflect.value = curDeflect
+        flex.uSpinZ.value = w.userData.spin.rotation.z
+      }
 
       if (!airborne && idx >= 2 && (Math.abs(this.vzLocal) > 2.2 || (this.wheelSpin > 0.35 && Math.abs(this.vxLocal) < 24 && Math.random() < 0.5) || (handbrake && Math.abs(this.vxLocal) > 6 && Math.random() < 0.5))) {
         this.spawnSmoke(wx, whGround, wz, handbrake ? 1.45 : 1.0)
@@ -634,33 +1015,94 @@ export class DriveController {
     car.brakeMat.emissiveIntensity = braking || (brakeIn > 0 && this.vxLocal > 0.2) ? 8.5 : 2.6
     car.reverseMat.emissiveIntensity = reversing ? 5.8 : 0.35
 
-    // ------------------------------------------------------------------ rpm, gearbox display, boost, flames
+    // ------------------------------------------------------------------ rpm, gearbox display, boost, WRC Anti-Lag ('Estralo') & Nitro Afterburner
     const absSpd = Math.abs(this.vxLocal)
-    this.gear = reversing || this.vxLocal < -0.3 ? -1 : absSpd < 0.3 && throttle === 0 ? 0 : g
-    if (boostKey && throttle > 0 && Math.random() < 0.25) this.flameTimer = 0.08
+    this.gear = reversing || this.vxLocal < -0.3 ? -1 : absSpd < 0.3 && throttle === 0 && !boostKey ? 0 : g
+    const nitroOn = boostKey
     const gLow = g > 1 ? gearMax[g - 1] * 0.65 : 0
     const gRatio = clamp((absSpd - gLow) / Math.max(4, gearMax[g] - gLow), 0, 1)
     const shiftDip = this.shiftTimer > 0 ? -1700 : 0
-    const targetRpm = throttle > 0 && absSpd < 1 ? 4800 : 1200 + gRatio * 6600 + (boostKey && throttle > 0 ? 500 : 0) + this.wheelSpin * 900 + shiftDip
+    const targetRpm = (throttle > 0 || nitroOn) && absSpd < 1 ? (nitroOn ? 6850 : 4800) : 1200 + gRatio * 6600 + (nitroOn ? 850 : 0) + this.wheelSpin * 900 + shiftDip
     this.rpm = lerp(this.rpm, Math.min(8200, targetRpm), 1 - Math.exp(-dt * (this.shiftTimer > 0 ? 22 : 12)))
-    this.boost = lerp(this.boost, this.throttleS > 0.05 ? (boostKey ? 2.1 : 1.35 * gRatio + 0.3) * (0.4 + 0.6 * this.throttleS) : -0.2, 1 - Math.exp(-dt * (3 + (1 - dyn.turbo) * 6)))
+    this.boost = lerp(this.boost, this.throttleS > 0.05 || nitroOn ? (nitroOn ? 2.25 : 1.35 * gRatio + 0.3) * (0.4 + 0.6 * Math.max(this.throttleS, nitroOn ? 1 : 0)) : -0.2, 1 - Math.exp(-dt * (3 + (1 - dyn.turbo) * 6)))
+
+    // Detect throttle lift-off / braking overrun at >3400 RPM to arm WRC Anti-Lag Pop & Bang cascade!
+    if (this.prevThrottle > 0.5 && throttle === 0 && this.rpm > 3400) {
+      this.alsOverrunTimer = 0.65
+      this.nextPopCooldown = 0.01
+    }
+    if (handbrake && this.rpm > 3200 && this.alsOverrunTimer <= 0.1) {
+      this.alsOverrunTimer = 0.32
+    }
+    this.prevThrottle = throttle
+
+    this.nextPopCooldown = Math.max(0, this.nextPopCooldown - dt)
+    if (this.alsOverrunTimer > 0) {
+      this.alsOverrunTimer = Math.max(0, this.alsOverrunTimer - dt)
+      if (this.nextPopCooldown <= 0) {
+        this.fireAlsDetonation(0.75 + Math.random() * 0.5, cY, sinY)
+        this.nextPopCooldown = 0.055 + Math.random() * 0.085
+      }
+    } else if (nitroOn && this.nextPopCooldown <= 0) {
+      // Rapid-fire anti-lag crackles + sparks mixed into continuous Nitro jet!
+      this.fireAlsDetonation(0.65 + Math.random() * 0.45, cY, sinY)
+      this.nextPopCooldown = 0.07 + Math.random() * 0.075
+    }
+
+    this.audio.update(this.rpm, this.throttleS, this.boost, nitroOn)
 
     // RPM shift-light bar on the dashboard
     const leds = car.interior.userData.shiftLeds as { mat: THREE.MeshStandardMaterial; t: number }[] | undefined
     if (leds) {
       const lit = clamp((this.rpm - 5200) / 2800, 0, 1)
-      leds.forEach((l) => (l.mat.emissiveIntensity = lit >= l.t - 0.05 ? 3.2 : 0.04))
+      leds.forEach((l) => (l.mat.emissiveIntensity = lit >= l.t - 0.05 ? 3.4 : 0.08))
     }
 
-    if (this.flameTimer > 0) {
-      this.flameTimer -= dt
-      const sc = 0.7 + Math.random() * 0.7
-      this.flameMeshes.forEach((f) => {
-        f.visible = true
-        f.scale.set(sc, 0.8 + Math.random() * 0.4, 0.8 + Math.random() * 0.4)
-      })
+    // Animate volumetric blue Mach-diamond core + turbulent orange hydrocarbon plume + rear firelight!
+    this.flameTimer = Math.max(0, this.flameTimer - dt)
+    this.popBurst = Math.max(0, this.popBurst - dt * 9.5)
+    const jetLevel = nitroOn ? 0.95 + Math.sin(this.clock * 62) * 0.12 : this.flameTimer > 0 ? 0.35 : 0
+    const showFire = jetLevel > 0.02 || this.popBurst > 0.02
+    for (const p of this.plumes) {
+      p.group.visible = showFire
+      if (showFire) {
+        p.uTime.value = this.clock
+        p.uJet.value = jetLevel
+        p.uPop.value = this.popBurst
+        const lenScale = 0.72 + jetLevel * 0.55 + this.popBurst * 0.42
+        const radScale = 0.85 + this.popBurst * 0.58 + Math.random() * 0.16
+        p.group.scale.set(lenScale, radScale, radScale)
+      }
+    }
+    if (showFire) {
+      const rearDist = car.spec.wb * 0.5 + car.spec.ovR + 0.32
+      this.exhaustLight.position.set(this.pos.x - cY * rearDist, this.pos.y + car.spec.y0R + 0.14, this.pos.z + sY * rearDist)
+      this.exhaustLight.color.setHex(this.popBurst > 0.55 ? 0xff9238 : nitroOn ? 0x68b4ff : 0xff6a18)
+      this.exhaustLight.intensity = (jetLevel * 5.5 + this.popBurst * 11.5) * (0.85 + Math.random() * 0.3)
     } else {
-      this.flameMeshes.forEach((f) => (f.visible = false))
+      this.exhaustLight.intensity = 0
+    }
+
+    // Incandescent anti-lag exhaust sparks with gravity & asphalt bounce
+    for (const sp of this.sparkPool) {
+      if (sp.life <= 0) continue
+      sp.life += dt
+      if (sp.life >= sp.max) {
+        sp.life = 0
+        sp.mesh.visible = false
+        continue
+      }
+      sp.vel.y -= 14.0 * dt
+      sp.mesh.position.addScaledVector(sp.vel, dt)
+      const gH = this.groundHeight(sp.mesh.position.x, sp.mesh.position.z) + 0.015
+      if (sp.mesh.position.y < gH) {
+        sp.mesh.position.y = gH
+        sp.vel.y = Math.abs(sp.vel.y) * 0.45
+        sp.vel.x *= 0.82
+        sp.vel.z *= 0.82
+      }
+      const u = sp.life / sp.max
+      sp.mesh.scale.set(1.2 - u * 0.7, 1 - u * 0.5, 1 - u * 0.5)
     }
 
     // smoke particles

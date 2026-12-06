@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg'
 import { barBetween, bentTube, cylBetween, extrudeShape, loft, pchip, roundedRect, slab, type P2, type V3 } from './geo'
 import { makeMaterials, makePaint, type Mats } from './materials'
@@ -247,7 +248,12 @@ export function buildCar(s: CarSpec): BuiltCar {
   const xRD = -s.wb / 2 + Ra + 0.03
   const doorX = (door0 + xB) / 2
   const lv = paintLivery(s.livery, { L: xF - xR, doorX, beltY: s.beltF, noseTop: s.hoodNose, roofY: s.yr })
-  const paint = makePaint(lv, 0xffffff, 0.08, { wheels: { fx: s.wb / 2, rx: -s.wb / 2, R: T.R, Ra } })
+  const paint = makePaint(lv, 0xffffff, 0.08, {
+    wheels: { fx: s.wb / 2, rx: -s.wb / 2, R: T.R, Ra },
+    // bonnet panel outline (painted flush by the shader instead of a floating tube)
+    hood: { x0: s.xa + 0.14, x1: xF - 0.12, z: m.hw(xF - 0.5) * 0.74 },
+    wear: s.wear ?? 0.6,
+  })
   paint.userData.uniforms.uDirt.value = s.dirt
   const M = makeMaterials(paint, { rim: T.rimColor, caliper: T.caliper, spring: T.spring, tire: T.kind })
 
@@ -288,7 +294,7 @@ export function buildCar(s: CarSpec): BuiltCar {
   const N = 84
   const xs: number[] = []
   for (let i = 0; i < N; i++) xs.push(xR + (xF - xR) * (0.5 - 0.5 * Math.cos((Math.PI * i) / (N - 1))))
-  const bodyGeo = loft(
+  let bodyGeo = loft(
     xs,
     xs.map((x) => m.ring(x)),
   )
@@ -302,7 +308,10 @@ export function buildCar(s: CarSpec): BuiltCar {
       const dx = m.rearDeltaX(vx, vy, vz)
       if (dx !== 0) bp.setX(i, vx + dx)
     }
-    bodyGeo.computeVertexNormals()
+    // loft() returns NON-indexed geometry: computeVertexNormals() here would give flat per-triangle normals
+    // (visible mesh topology on every panel). Re-crease instead: smooth panels, crisp only at real hard edges.
+    bodyGeo.deleteAttribute('normal')
+    bodyGeo = toCreasedNormals(bodyGeo, 1.12)
   }
 
   // ------------------------------------------------------------ CSG cutters
@@ -553,8 +562,9 @@ export function buildCar(s: CarSpec): BuiltCar {
     const crews: [string, string][] = [
       ['R. TORO', 'M. VEGA'], ['L. APEX', 'D. WEBER'], ['K. BENGAL', 'T. RAO'], ['A. FROST', 'N. LUND'], ['G. LEONE', 'P. ROSSI'],
       ['V. VENOM', 'S. KANE'], ['J. SAND', 'H. KHALID'], ['F. STRADA', 'C. MORO'], ['B. RAMOS', 'E. TORRES'], ['D. DRAKE', 'Y. SATO'],
+      ['X. REAPER', 'V. HELLER'], ['N. VIPER', 'S. NOX'], ['T. THUNDER', 'O. VOLT'], ['M. MAMBA', 'J. TOXIN'],
     ]
-    const crew = crews[Math.max(0, ['hatch', 'sedan', 'coupe', 'turbo', 'classic', 'wide', 'gravel', 'asphalt', 'mountain', 'proto'].indexOf(s.id))]
+    const crew = crews[Math.max(0, ['hatch', 'sedan', 'coupe', 'turbo', 'classic', 'wide', 'gravel', 'asphalt', 'mountain', 'proto', 'reaper', 'viper', 'thunder', 'mamba'].indexOf(s.id))]
     const sponsors = s.livery.sponsors
     const mkDecalMat = (map: THREE.Texture, name: string, double = false) => {
       const dm = new THREE.MeshStandardMaterial({
@@ -974,22 +984,7 @@ export function buildCar(s: CarSpec): BuiltCar {
       pin2.position.set(s.xa + 0.5, m.topYatZ(s.xa + 0.5, 0.42), sd * 0.42)
       trimGrp.add(pin2)
     }
-    const hx0 = s.xa + 0.14,
-      hx1 = xF - 0.12
-    const hzw = m.hw(xF - 0.5) * 0.74
-    const pts: V3[] = []
-    pts.push([hx0, m.topYatZ(hx0, -hzw), -hzw])
-    for (let t = 0; t <= 6; t++) {
-      const x = lerp(hx0, hx1, t / 6)
-      pts.push([x, m.topYatZ(x, -hzw), -hzw])
-    }
-    for (const z of [-hzw * 0.5, 0, hzw * 0.5, hzw]) pts.push([hx1, m.topYatZ(hx1, z), z])
-    for (let t = 6; t >= 0; t--) {
-      const x = lerp(hx0, hx1, t / 6)
-      pts.push([x, m.topYatZ(x, hzw), hzw])
-    }
-    pts.push([hx0, m.topYatZ(hx0, hzw), hzw], [hx0, m.topYatZ(hx0, 0), 0], [hx0, m.topYatZ(hx0, -hzw), -hzw])
-    trimGrp.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => V(p[0], p[1] + 0.001, p[2]))), 140, 0.0028, 5), M.hole, 'Hood_Shutline'))
+    // (bonnet shut-line is painted flush in the paint shader - see makePaint uHood)
   }
   // doors, handles, REAL SILVERED MIRRORS (no negative scale!), skirts
   {

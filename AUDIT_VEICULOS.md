@@ -54,3 +54,32 @@ Silhueta, dimensões, geometria da carroceria, rodas (desenho), interior (geomet
 * `npm run build` conclui sem erros.
 * Inspeção visual em: Hatch (01), Sedan (02), Turbo (04), Asphalt (08), Prototype (10) — spoilers, endplates, pneus, rodas, lama de arco, retrovisor e vidros.
 * Pendente de verificação visual individual (mesmo código/materiais, porém não capturados): Coupe, Classic, Widebody, Gravel e Mountain.
+
+---
+
+## Rodada 2 — acabamento, desgaste e 4 novos veículos
+
+### Correções
+| # | Problema | Causa | Correção |
+|---|----------|-------|----------|
+| 1 | Malha (topologia) visível / faces chapadas nos para-lamas e traseira | `loft()` devolve geometria **não indexada**; depois da deformação do bico/traseira, `computeVertexNormals()` gerava **normais planas por triângulo** | Normais refeitas com `toCreasedNormals(geo, 1.12 rad)`: painéis lisos, só as arestas duras reais ficam vincadas (`car.ts`) |
+| 2 | Linha preta 3D flutuando sobre o capô | Tubo `Hood_Shutline` (raio 2,8 mm) em volta do capô, fora da superfície | Tubo removido. A fresta do capô agora é **pintada rente à chapa** no shader (`uHood`), com anti-aliasing por `fwidth` |
+| 3 | Áreas chapadas / sem graça | Pintura sem oclusão de contato e sem variação de superfície | AO falso nas soleiras e nos lábios dos arcos, camadas suaves de desgaste |
+
+### Desgaste (shader da pintura, `materials.ts`)
+Controlado por `spec.wear` (0..1; padrão 0.6; gravel 0.95, mountain 0.9, classic 0.85, asphalt 0.4).
+* **Arranhões** em 3 escalas (hairline aleatórios, afunilados), mais densos na parte de baixo e na traseira, com manchas aleatórias pelo resto da carroceria.
+* **Abrasão** esfregada nas saias e no para-choque traseiro (riscos alongados no sentido do carro).
+* **Micro-lascas** (pedrinhas) no nariz e na parte baixa.
+* **Camadas suaves**: desbotamento solar nas superfícies horizontais e névoa fina de polimento no verniz.
+* Plásticos e pretos acetinados/brilhantes ganharam mapa de roughness/bump com riscos (`scuffTex`).
+
+### Novos veículos (11–14), mesmo padrão dos anteriores, mais agressivos
+| # | Nome | Cores | Arte |
+|---|------|-------|------|
+| 11 | Rally Reaper R1 — Crimson Reaper | preto & vermelho | `wrap_crimson.jpg` |
+| 12 | Rally Nightshade Viper | roxo, azul & preto | `wrap_violet.jpg` |
+| 13 | Rally Blue Thunder | azul cobalto & preto | `wrap_cobalt.jpg` |
+| 14 | Rally Toxic Mamba | verde esmeralda & preto | `wrap_toxic.jpg` |
+
+Cada um tem dimensões próprias (mais baixos e largos), asas, canards, rodas pretas/escuras com pinças na cor do tema e dinâmica de pilotagem própria.

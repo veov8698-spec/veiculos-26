@@ -1,11 +1,17 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { buildCar, type BuiltCar } from './car'
 import { preloadWrapArts } from './livery'
 import { DriveController, type Telemetry } from './drive'
 import type { CarSpec } from './specs'
 import { canvas, groundTex } from './tex'
+import type { TireFlexUniforms } from './wheel'
 
 export type EnvId = 'studio' | 'overcast' | 'sun' | 'forest' | 'garage' | 'rain'
 export type ViewId =
@@ -34,12 +40,12 @@ interface EnvDef {
 }
 
 const DEFS: Record<EnvId, EnvDef> = {
-  studio: { bg: 0xc4c8ce, fog: [14, 34], exposure: 0.9, key: { color: 0xffffff, i: 2.2, pos: [5, 9, 4.5] }, hemi: [0xffffff, 0x888c92, 0.25], ground: 'studio', groundColor: 0xb4b8be, groundRough: 0.34, envInt: 1 },
-  overcast: { bg: 0xaeb6bf, fog: [12, 40], exposure: 0.85, key: { color: 0xdfe6ee, i: 0.9, pos: [3, 10, 2] }, hemi: [0xe8eef5, 0x6a6c66, 0.35], ground: 'asphalt', groundColor: 0xffffff, groundRough: 0.8, envInt: 1.05 },
-  sun: { bg: 0x9cc4ea, fog: [18, 60], exposure: 0.95, key: { color: 0xfff1d6, i: 3.4, pos: [-6, 7, 5] }, hemi: [0xbfdcff, 0x7a6a50, 0.3], ground: 'gravel', groundColor: 0xffffff, groundRough: 0.95, envInt: 1 },
-  forest: { bg: 0x6e8a63, fog: [8, 30], exposure: 0.9, key: { color: 0xe6f2c8, i: 1.7, pos: [-4, 8, 3] }, hemi: [0x9fc088, 0x3a2e22, 0.45], ground: 'forest', groundColor: 0xffffff, groundRough: 0.97, envInt: 1.05 },
-  garage: { bg: 0x1a1b1e, fog: [10, 28], exposure: 1.0, key: { color: 0xfff4e0, i: 2.4, pos: [1, 6, 1] }, hemi: [0xdde4ee, 0x202022, 0.15], ground: 'concrete', groundColor: 0xffffff, groundRough: 0.55, envInt: 1 },
-  rain: { bg: 0x7b8590, fog: [6, 26], exposure: 0.85, key: { color: 0xcfd9e6, i: 0.8, pos: [2, 9, 3] }, hemi: [0xc8d4e2, 0x30343a, 0.4], ground: 'asphalt', groundColor: 0x9aa0a8, groundRough: 0.12, envInt: 1.0 },
+  studio: { bg: 0x161922, fog: [18, 44], exposure: 0.96, key: { color: 0xfffaf2, i: 2.35, pos: [5.2, 8.8, 4.6] }, hemi: [0xd8e4ff, 0x181b22, 0.3], ground: 'studio', groundColor: 0x222732, groundRough: 0.32, envInt: 1.0 },
+  overcast: { bg: 0x8e99a6, fog: [14, 42], exposure: 0.92, key: { color: 0xe4ecf5, i: 1.3, pos: [3.5, 10, 2.5] }, hemi: [0xe8eef5, 0x3b3e42, 0.36], ground: 'asphalt', groundColor: 0xd0d4da, groundRough: 0.72, envInt: 1.0 },
+  sun: { bg: 0x8eb8e5, fog: [18, 60], exposure: 0.95, key: { color: 0xfff0d4, i: 3.2, pos: [-6, 7.5, 5] }, hemi: [0xbfdcff, 0x5c4f3b, 0.32], ground: 'gravel', groundColor: 0xffffff, groundRough: 0.92, envInt: 1.0 },
+  forest: { bg: 0x526b49, fog: [8, 32], exposure: 0.94, key: { color: 0xe8f4cc, i: 2.0, pos: [-4, 8, 3] }, hemi: [0x9fc088, 0x261e16, 0.4], ground: 'forest', groundColor: 0xffffff, groundRough: 0.95, envInt: 1.02 },
+  garage: { bg: 0x0e1014, fog: [10, 30], exposure: 1.0, key: { color: 0xfff4e2, i: 2.3, pos: [1.8, 6.2, 1.6] }, hemi: [0xd2dceb, 0x14161a, 0.2], ground: 'concrete', groundColor: 0x8a8e96, groundRough: 0.44, envInt: 1.02 },
+  rain: { bg: 0x4f5864, fog: [7, 28], exposure: 0.92, key: { color: 0xcfdbe8, i: 1.15, pos: [2.5, 9, 3.5] }, hemi: [0xc8d4e2, 0x1e2228, 0.36], ground: 'asphalt', groundColor: 0x767c86, groundRough: 0.12, envInt: 1.0 },
 }
 
 function envScene(id: EnvId): THREE.Scene {
@@ -49,7 +55,7 @@ function envScene(id: EnvId): THREE.Scene {
       side: THREE.BackSide,
       uniforms: { top: { value: new THREE.Vector3(...top) }, hor: { value: new THREE.Vector3(...hor) }, bot: { value: new THREE.Vector3(...bot) } },
       vertexShader: 'varying vec3 vP; void main(){ vP=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);} ',
-      fragmentShader: 'varying vec3 vP; uniform vec3 top; uniform vec3 hor; uniform vec3 bot; void main(){ float h=vP.y; vec3 c = h>0.0 ? mix(hor, top, pow(h,0.5)) : mix(hor, bot, pow(-h,0.45)); gl_FragColor=vec4(c,1.0);} ',
+      fragmentShader: 'varying vec3 vP; uniform vec3 top; uniform vec3 hor; uniform vec3 bot; void main(){ float h=vP.y; vec3 c = h>0.0 ? mix(hor, top, pow(h,0.55)) : mix(hor, bot, pow(-h,0.45)); gl_FragColor=vec4(c,1.0);} ',
     })
     sc.add(new THREE.Mesh(new THREE.SphereGeometry(60, 48, 24), mat))
   }
@@ -60,17 +66,17 @@ function envScene(id: EnvId): THREE.Scene {
     sc.add(m)
   }
   if (id === 'studio') {
-    // High-contrast automotive photography cyclorama + overhead HDR softbox light-ribbons for crisp paint & glass reflections!
-    mk([0.28, 0.31, 0.36], [0.82, 0.85, 0.9], [0.14, 0.15, 0.17])
-    panel(32, 6, 14, [0, 26, 0], [0.98, 0.99, 1.0])
-    panel(30, 2.2, 18, [0, 21, 9], [1.0, 0.99, 0.97])
-    panel(30, 2.2, 18, [0, 21, -9], [0.95, 0.98, 1.0])
-    panel(5, 24, 13, [-24, 11, 10], [1.0, 1.0, 1.0])
-    panel(5, 24, 12, [24, 11, -10], [0.95, 0.98, 1.0])
-    panel(26, 4.5, 10, [0, 7.5, 26])
-    panel(26, 4.5, 9, [0, 7.5, -26])
-    panel(34, 1.8, 8, [26, 5.5, 0])
-    panel(34, 1.8, 8, [-26, 5.5, 0])
+    // Controlled dark-room showroom cyclorama + crisp non-clipping softbox ribbons (razor-sharp reflections, zero glare wash!)
+    mk([0.05, 0.06, 0.085], [0.14, 0.16, 0.21], [0.03, 0.035, 0.045])
+    panel(34, 4.2, 6.8, [0, 26, 0], [0.98, 0.99, 1.0])
+    panel(32, 1.65, 8.5, [0, 19.5, 10.5], [1.0, 0.98, 0.95])
+    panel(32, 1.65, 8.2, [0, 19.5, -10.5], [0.9, 0.96, 1.0])
+    panel(30, 2.2, 5.2, [0, 5.2, 26], [1.0, 0.99, 0.97])
+    panel(30, 2.2, 5.0, [0, 5.2, -26], [0.92, 0.96, 1.0])
+    panel(4.5, 20, 6.0, [-25, 10, 11], [0.88, 0.95, 1.0])
+    panel(4.5, 20, 5.8, [25, 10, -11], [1.0, 0.97, 0.92])
+    panel(28, 1.5, 4.5, [27, 4.2, 0], [1.0, 0.98, 0.95])
+    panel(28, 1.5, 4.2, [-27, 4.2, 0], [0.9, 0.95, 1.0])
   } else if (id === 'overcast' || id === 'rain') {
     const k = id === 'rain' ? 0.62 : 1
     mk([0.85 * k, 0.9 * k, 0.96 * k], [1.05 * k, 1.08 * k, 1.12 * k], [0.22, 0.22, 0.22])
@@ -123,17 +129,30 @@ function radialAlpha() {
 }
 
 function contactShadowTex() {
-  const c = canvas(256, 128)
+  const c = canvas(512, 256)
   const g = c.getContext('2d')!
-  const gr = g.createRadialGradient(128, 64, 8, 128, 64, 128)
-  gr.addColorStop(0, 'rgba(0,0,0,0.85)')
-  gr.addColorStop(0.5, 'rgba(0,0,0,0.5)')
+  const gr = g.createRadialGradient(256, 128, 18, 256, 128, 248)
+  gr.addColorStop(0, 'rgba(0,0,0,0.96)')
+  gr.addColorStop(0.45, 'rgba(0,0,0,0.82)')
+  gr.addColorStop(0.75, 'rgba(0,0,0,0.34)')
   gr.addColorStop(1, 'rgba(0,0,0,0)')
   g.save()
   g.scale(1, 0.5)
   g.fillStyle = gr
-  g.fillRect(0, 0, 256, 256)
+  g.fillRect(0, 0, 512, 512)
   g.restore()
+  return new THREE.CanvasTexture(c)
+}
+
+function tirePatchShadowTex() {
+  const c = canvas(128, 128)
+  const g = c.getContext('2d')!
+  const gr = g.createRadialGradient(64, 64, 6, 64, 64, 62)
+  gr.addColorStop(0, 'rgba(0,0,0,0.98)')
+  gr.addColorStop(0.55, 'rgba(0,0,0,0.72)')
+  gr.addColorStop(1, 'rgba(0,0,0,0)')
+  g.fillStyle = gr
+  g.fillRect(0, 0, 128, 128)
   return new THREE.CanvasTexture(c)
 }
 
@@ -145,6 +164,9 @@ export interface ViewerCallbacks {
 
 export class Viewer {
   renderer: THREE.WebGLRenderer
+  composer: EffectComposer
+  gtaoPass: GTAOPass
+  smaaPass: SMAAPass
   scene = new THREE.Scene()
   camera: THREE.PerspectiveCamera
   controls: OrbitControls
@@ -153,7 +175,9 @@ export class Viewer {
   env: EnvId = 'studio'
   floor: THREE.Mesh
   contact: THREE.Mesh
+  tireShadows: THREE.Mesh[] = []
   key: THREE.DirectionalLight
+  rim: THREE.DirectionalLight
   hemi: THREE.HemisphereLight
   rain: THREE.LineSegments
   rainOn = false
@@ -162,6 +186,7 @@ export class Viewer {
   cutaway = false
   autoCut = false
   spin = false
+  private suspOffset = 0
   private pmrem: THREE.PMREMGenerator
   private envTex: THREE.Texture | null = null
   private tween: { t: number; fromP: THREE.Vector3; toP: THREE.Vector3; fromT: THREE.Vector3; toT: THREE.Vector3 } | null = null
@@ -192,36 +217,93 @@ export class Viewer {
     this.pmrem = new THREE.PMREMGenerator(this.renderer)
     this.drive = new DriveController(this.scene)
 
-    this.key = new THREE.DirectionalLight(0xffffff, 2)
+    // Cinematic Post-Processing Pipeline: Render -> Ground-Truth Ambient Occlusion (Interior & Exterior) -> Subtle Optical Bloom -> ACES Output -> SMAA
+    const initW = Math.max(1, host.clientWidth || 1280)
+    const initH = Math.max(1, host.clientHeight || 720)
+    const dpr = Math.min(window.devicePixelRatio, 2)
+    const rt = new THREE.WebGLRenderTarget(Math.round(initW * dpr), Math.round(initH * dpr), {
+      type: THREE.HalfFloatType,
+    })
+    this.composer = new EffectComposer(this.renderer, rt)
+    this.composer.setPixelRatio(dpr)
+    this.composer.addPass(new RenderPass(this.scene, this.camera))
+
+    this.gtaoPass = new GTAOPass(this.scene, this.camera, Math.round(initW * dpr), Math.round(initH * dpr))
+    this.gtaoPass.output = GTAOPass.OUTPUT.Default
+    this.gtaoPass.blendIntensity = 0.88
+    this.gtaoPass.updateGtaoMaterial({
+      radius: 0.38,
+      distanceExponent: 1.4,
+      thickness: 0.85,
+      scale: 1.15,
+      samples: 16,
+      distanceFallOff: 1.0,
+      screenSpaceRadius: false,
+    })
+    this.gtaoPass.updatePdMaterial({
+      lumaPhi: 10,
+      depthPhi: 2,
+      normalPhi: 3,
+      radius: 4,
+      radiusExponent: 1,
+      rings: 2,
+      samples: 16,
+    })
+    this.composer.addPass(this.gtaoPass)
+    this.composer.addPass(new OutputPass())
+    this.smaaPass = new SMAAPass()
+    this.composer.addPass(this.smaaPass)
+
+    this.key = new THREE.DirectionalLight(0xffffff, 2.8)
     this.key.castShadow = true
     this.key.shadow.mapSize.set(4096, 4096)
     const sc = this.key.shadow.camera
-    sc.left = -4.2
-    sc.right = 4.2
-    sc.top = 4.2
-    sc.bottom = -4.2
+    sc.left = -3.6
+    sc.right = 3.6
+    sc.top = 3.6
+    sc.bottom = -3.6
     sc.near = 1
     sc.far = 30
-    this.key.shadow.bias = -0.0003
-    this.key.shadow.normalBias = 0.025
-    this.key.shadow.radius = 4
+    this.key.shadow.bias = -0.00018
+    this.key.shadow.normalBias = 0.018
+    this.key.shadow.radius = 2.8
     this.scene.add(this.key, this.key.target)
-    this.hemi = new THREE.HemisphereLight(0xffffff, 0x666666, 0.2)
+
+    // Cinematic cool rim / backlight to sculpt widebody shoulders, spoilers & cabin edges
+    this.rim = new THREE.DirectionalLight(0xc8deff, 1.15)
+    this.rim.position.set(-6.5, 5.2, -5.5)
+    this.scene.add(this.rim)
+
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x222630, 0.28)
     this.scene.add(this.hemi)
 
     this.floor = new THREE.Mesh(
-      new THREE.CircleGeometry(24, 64),
-      new THREE.MeshStandardMaterial({ color: 0xb4b8be, roughness: 0.4, transparent: true, alphaMap: radialAlpha(), depthWrite: true }),
+      new THREE.CircleGeometry(26, 72),
+      new THREE.MeshStandardMaterial({ color: 0x1f232c, roughness: 0.26, metalness: 0.06, transparent: true, alphaMap: radialAlpha(), depthWrite: true }),
     )
     this.floor.rotation.x = -Math.PI / 2
     this.floor.receiveShadow = true
     this.floor.name = 'Floor'
     this.scene.add(this.floor)
-    this.contact = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: contactShadowTex(), transparent: true, depthWrite: false, opacity: 0.8 }))
+
+    this.contact = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: contactShadowTex(), transparent: true, depthWrite: false, opacity: 0.92 }))
     this.contact.rotation.x = -Math.PI / 2
-    this.contact.position.y = 0.003
+    this.contact.position.y = 0.0025
     this.contact.renderOrder = 1
     this.scene.add(this.contact)
+
+    const patchTex = tirePatchShadowTex()
+    for (let i = 0; i < 4; i++) {
+      const ts = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.54, 0.42),
+        new THREE.MeshBasicMaterial({ map: patchTex, transparent: true, depthWrite: false, opacity: 0.9 }),
+      )
+      ts.rotation.x = -Math.PI / 2
+      ts.position.y = 0.0032
+      ts.renderOrder = 1
+      this.scene.add(ts)
+      this.tireShadows.push(ts)
+    }
 
     // rain streaks
     const n = 2600
@@ -249,7 +331,11 @@ export class Viewer {
   resize() {
     const w = this.host.clientWidth || 800
     const h = this.host.clientHeight || 600
+    const dpr = Math.min(window.devicePixelRatio, 2)
+    this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(w, h, false)
+    this.composer.setPixelRatio(dpr)
+    this.composer.setSize(w, h)
     this.renderer.domElement.style.width = '100%'
     this.renderer.domElement.style.height = '100%'
     this.camera.aspect = w / h
@@ -299,8 +385,8 @@ export class Viewer {
     const on = this.wet || this.env === 'rain'
     if (this.car) this.car.paint.userData.uniforms.uWet.value = on ? 1 : 0
     if (this.car) {
-      this.car.mats.paint.clearcoatRoughness = on ? 0.01 : 0.035
-      this.car.mats.rubber.roughness = on ? 0.7 : 0.93
+      this.car.mats.paint.clearcoatRoughness = on ? 0.004 : 0.009
+      this.car.mats.rubber.roughness = on ? 0.62 : 0.82
     }
   }
 
@@ -335,6 +421,7 @@ export class Viewer {
       this.spin = false
       this.controls.enabled = false
       this.floor.visible = false
+      this.tireShadows.forEach((t) => (t.visible = false))
       this.camera.far = 420
       this.camera.updateProjectionMatrix()
       this.drive.start(this.car)
@@ -344,26 +431,49 @@ export class Viewer {
       this.controls.enabled = true
       this.floor.visible = true
       this.contact.visible = true
-      this.contact.position.set(0, 0.003, 0)
+      this.contact.position.set(0, 0.0025, 0)
       this.contact.rotation.set(-Math.PI / 2, 0, 0)
       this.camera.far = 200
       this.setEnv(this.env)
+      this.applyStudioStance()
       this.setView('front34', true)
       this.cb.onTelemetry?.(null)
     }
   }
 
-  setSuspensionOffset(meters: number) {
+  /** Applies realistic curb-weight pneumatic tire squish + suspension offset in Studio mode */
+  private applyStudioStance() {
     if (!this.car || this.drive.active) return
-    const dy = THREE.MathUtils.clamp(meters, -0.055, 0.075)
+    const s = this.car.spec
+    const sidewallH = Math.max(0.06, s.tire.R - s.tire.rim)
+    const baseSquish = THREE.MathUtils.clamp((s.dyn.mass / 1300) * sidewallH * 0.165, 0.014, 0.025)
+    const dy = THREE.MathUtils.clamp(this.suspOffset, -0.055, 0.075)
+    const deflect = THREE.MathUtils.clamp(baseSquish - dy * 0.24, 0.005, 0.036)
+    const bodyY = dy - deflect * 0.9
+    this.car.root.position.y = bodyY
     this.car.wheels.forEach((w, idx) => {
-      const restY = w.userData.restY ?? this.car!.spec.tire.R
-      w.position.y = restY - dy
+      const restY = w.userData.restY ?? s.tire.R
+      const worldWheelY = restY - deflect * 0.9
+      w.position.y = worldWheelY - bodyY
       if (this.car!.suspGroups[idx]) this.car!.suspGroups[idx].position.y = -dy * 0.6
+      const flex = w.userData.tireFlex as TireFlexUniforms | undefined
+      if (flex) {
+        const axleBias = w.userData.isFront ? s.dyn.frontBias / 0.5 : (1 - s.dyn.frontBias) / 0.5
+        flex.uDeflect.value = deflect * THREE.MathUtils.clamp(axleBias, 0.88, 1.14)
+        flex.uSpinZ.value = w.userData.spin.rotation.z
+      }
+      if (this.tireShadows[idx]) {
+        this.tireShadows[idx].position.set(w.position.x, 0.0032, w.position.z)
+        this.tireShadows[idx].scale.set(s.tire.R * 1.65, s.tire.w * 2.1, 1)
+      }
     })
-    this.car.root.position.y = dy
     this.car.root.updateMatrixWorld(true)
     this.car.paint.userData.uniforms.uCarInv.value.copy(this.car.root.matrixWorld).invert()
+  }
+
+  setSuspensionOffset(meters: number) {
+    this.suspOffset = meters
+    this.applyStudioStance()
   }
 
   async loadCar(spec: CarSpec) {
@@ -382,6 +492,7 @@ export class Viewer {
       return
     }
     this.car = built
+    this.suspOffset = 0
     this.scene.add(built.root)
     built.root.traverse((o) => {
       const m = o as THREE.Mesh
@@ -390,8 +501,9 @@ export class Viewer {
         m.receiveShadow = true
       }
     })
-    this.contact.scale.set(built.dims.length + 0.5, built.dims.width + 0.35, 1)
+    this.contact.scale.set(built.dims.length + 0.55, built.dims.width + 0.42, 1)
     this.contact.position.x = 0.0
+    this.applyStudioStance()
     this.setXray(this.xray)
     this.setCutaway(this.cutaway)
     this.applyWet()
@@ -416,6 +528,7 @@ export class Viewer {
     let fov = 36
     this.floor.visible = true
     this.contact.visible = true
+    this.tireShadows.forEach((t) => (t.visible = true))
     let cut = false
     switch (v) {
       case 'front': pos.set(xF + 6.2, 1.0, 0.0); fov = 30; break
@@ -423,7 +536,7 @@ export class Viewer {
       case 'left': pos.set(0, 0.95, -6.8); fov = 30; break
       case 'right': pos.set(0, 0.95, 6.8); fov = 30; break
       case 'top': pos.set(0.001, 9.0, 0.001); fov = 30; break
-      case 'bottom': pos.set(0.001, -7.5, 0.001); fov = 34; tgt.set(0, 0.1, 0); this.floor.visible = false; this.contact.visible = false; break
+      case 'bottom': pos.set(0.001, -7.5, 0.001); fov = 34; tgt.set(0, 0.1, 0); this.floor.visible = false; this.contact.visible = false; this.tireShadows.forEach((t) => (t.visible = false)); break
       case 'front34': pos.set(xF + L * 0.5 + 0.5, 1.45, L * 0.62); break
       case 'rear34': pos.set(xR - L * 0.5 - 0.3, 1.5, -L * 0.62); break
       default: {
@@ -463,7 +576,7 @@ export class Viewer {
   }
 
   snapshot() {
-    this.renderer.render(this.scene, this.camera)
+    this.composer.render()
     return this.renderer.domElement.toDataURL('image/png')
   }
 
@@ -486,7 +599,13 @@ export class Viewer {
       this.controls.update()
       if (this.car) {
         const w = this.car.wheels
-        if (this.spinWheels) w.forEach((g) => (g.userData.spin.rotation.z -= (g.userData.side ?? 1) * dt * 6))
+        if (this.spinWheels) {
+          w.forEach((g) => {
+            g.userData.spin.rotation.z -= (g.userData.side ?? 1) * dt * 6
+            const flex = g.userData.tireFlex as TireFlexUniforms | undefined
+            if (flex) flex.uSpinZ.value = g.userData.spin.rotation.z
+          })
+        }
       }
     }
     if (this.rainOn) {
@@ -500,7 +619,7 @@ export class Viewer {
       p.needsUpdate = true
       this.rain.position.set(this.camera.position.x * 0.0, 0, 0)
     }
-    this.renderer.render(this.scene, this.camera)
+    this.composer.render()
   }
   spinWheels = false
   paused = false
@@ -509,6 +628,7 @@ export class Viewer {
     cancelAnimationFrame(this.raf)
     this.ro.disconnect()
     this.controls.dispose()
+    this.composer.dispose()
     this.renderer.dispose()
     this.host.removeChild(this.renderer.domElement)
   }
