@@ -10,6 +10,7 @@ import type { CarSpec } from './specs'
 import { buildWheel } from './wheel'
 import { buildAxle, buildEngine, buildFrontEnd, buildUnderbody } from './chassis'
 import { buildInterior, type Cabin } from './interior'
+import { buildDesertWhip, type BuiltDesertWhip, type WhipPhysicsInput } from './desertWhip'
 import {
   buildMudFlap,
   decalBanner,
@@ -29,6 +30,8 @@ import {
   wingEndplate,
 } from './ext'
 
+export type { WhipPhysicsInput }
+
 export interface BuiltCar {
   root: THREE.Group
   spec: CarSpec
@@ -40,6 +43,7 @@ export interface BuiltCar {
   headlightMat: THREE.MeshStandardMaterial
   drlMat: THREE.MeshStandardMaterial
   setEngineLights: (level: number, braking?: boolean) => void
+  updateWhip?: (dt: number, input: WhipPhysicsInput) => void
   mats: Mats
   paint: THREE.MeshPhysicalMaterial
   shell: THREE.Material[]
@@ -129,8 +133,8 @@ function bodyModel(s: CarSpec) {
   // Sculpted WRC widebody cross section: muscular blistered front/rear wheel-arch box-flares + pinched door waist + lower aero sill!
   const fxAxle = s.wb / 2
   const rxAxle = -s.wb / 2
-  const flareAmp = s.aeroStyle === 'rally1' ? 0.068 : s.aeroStyle === 'shark' ? 0.058 : 0.042
-  const waistPinch = s.aeroStyle === 'rally1' ? 0.036 : s.aeroStyle === 'shark' ? 0.044 : 0.02
+  const flareAmp = s.desertShape ? 0.105 : s.aeroStyle === 'raid' ? 0.09 : s.aeroStyle === 'rally1' ? 0.068 : s.aeroStyle === 'shark' ? 0.058 : 0.042
+  const waistPinch = s.desertShape ? 0.055 : s.aeroStyle === 'raid' ? 0.05 : s.aeroStyle === 'rally1' ? 0.036 : s.aeroStyle === 'shark' ? 0.044 : 0.02
 
   const rawHalf = (x: number): P2[] => {
     const y0 = bot(x),
@@ -199,6 +203,12 @@ function bodyModel(s: CarSpec) {
     if (tR > 0) {
       const uY = THREE.MathUtils.clamp((y - s.y0R) / Math.max(0.25, s.tailTop - s.y0R), 0, 1)
       const uZ = THREE.MathUtils.clamp(Math.abs(z) / Math.max(0.4, s.hwTail), 0, 1.1)
+      if (s.desertShape) {
+        // Rugged flat-cut high-departure Baja Trophy Truck / Dakar T1+ rear profile (no low tarmac bumper bulge!)
+        const dxPlan = 0.065 * uZ * uZ - 0.012
+        const lowerCut = 0.085 * Math.pow(1 - uY, 2.2)
+        return (dxPlan + lowerCut) * tR
+      }
       const dxPlan = 0.115 * uZ * uZ - 0.022
       const lip = -0.028 * Math.exp(-Math.pow((uY - 0.93) / 0.09, 2))
       const concave = 0.048 * Math.exp(-Math.pow((uY - 0.64) / 0.16, 2))
@@ -210,6 +220,13 @@ function bodyModel(s: CarSpec) {
     if (tF > 0) {
       const uY = THREE.MathUtils.clamp((y - s.y0F) / Math.max(0.25, s.hoodNose - s.y0F), 0, 1)
       const uZ = THREE.MathUtils.clamp(Math.abs(z) / Math.max(0.4, s.hwNose), 0, 1.15)
+      if (s.desertShape) {
+        // High-approach Baja/Dakar chamfered nose with swept front fenders
+        const dxSweep = -0.105 * uZ * uZ + 0.014
+        const approachTuck = -0.095 * Math.pow(1 - uY, 2.1)
+        const hoodRake = -0.035 * Math.pow(uY, 2.2)
+        return (dxSweep + approachTuck + hoodRake) * tF
+      }
       // Sculpted Toyota GR Yaris Rally1 3D nose: curved corner sweep (-13.5cm) + stepped lower radiator jaw (+3.8cm forward) + upper hood chamfer!
       const dxSweep = -0.135 * uZ * uZ + 0.018
       const jawStep = 0.032 * Math.exp(-Math.pow((uY - 0.42) / 0.2, 2)) * (1 - 0.5 * uZ * uZ)
@@ -242,11 +259,12 @@ export function buildCar(s: CarSpec): BuiltCar {
   const m = bodyModel(s)
   const { xF, xR } = m
   const T = s.tire
-  const Ra = T.R + 0.075
+  const isDesert = Boolean(s.desertShape)
+  const Ra = isDesert ? T.R + 0.145 : T.R + 0.075
 
   // ------------------------------------------------------------ materials
   const door0 = Math.min(s.xa + 0.16, s.wb / 2 - Ra - 0.03)
-  const doorLen = s.doors === 4 ? 0.9 : 1.15
+  const doorLen = s.doors === 4 ? 0.9 : s.desertShape === 'dakarT1' ? 0.94 : s.desertShape === 'trophyTruck' ? 1.2 : 1.15
   const xB = door0 - doorLen
   const xRD = -s.wb / 2 + Ra + 0.03
   const doorX = (door0 + xB) / 2
@@ -311,11 +329,12 @@ export function buildCar(s: CarSpec): BuiltCar {
   const halfTrackR = s.hwR - 0.035 - T.w / 2
   const fx = s.wb / 2,
     rx = -s.wb / 2
-  const floorY = Math.max(s.y0, s.y0F) + 0.1
+  const floorY = isDesert ? s.y0 + 0.08 : Math.max(s.y0, s.y0F) + 0.1
   const x0 = s.xa - 0.03
-  const xBulk = rx + T.R + 0.125
+  const xBulk = s.desertShape === 'trophyTruck' ? Math.max(rx + T.R + 0.125, s.xd + 0.02) : rx + T.R + 0.125
   let hwCav = 9
   for (let x = xBulk; x <= x0; x += 0.1) hwCav = Math.min(hwCav, m.hw(x) * 0.78)
+  if (s.desertShape === 'dakarT1') hwCav = Math.min(hwCav, 0.61)
 
   // ------------------------------------------------------------ sculpted 3D body loft
   const N = 84
@@ -349,8 +368,19 @@ export function buildCar(s: CarSpec): BuiltCar {
   // cabin + open rear hatch bay under Glass_Rear (eliminates solid opaque block behind rear glass!)
   box(xBulk, x0, floorY, s.beltF + 0.7, -hwCav, hwCav, cav)
   const hwRearBay = Math.min(hwCav * 0.92, m.hw(s.xd) * 0.72)
-  if (xBulk > s.xd + 0.12) {
+  if (xBulk > s.xd + 0.12 && !isDesert) {
     box(s.xd + 0.08, xBulk + 0.05, s.beltR - 0.14, s.yr + 0.15, -hwRearBay, hwRearBay, cav)
+  }
+  // Dedicated CSG Desert Body Cutouts: open Baja Trophy Truck pickup bed OR Dakar T1+ side-pod spare pockets + vented rear deck!
+  const desertBedHW = s.hwMid * 0.68
+  if (s.desertShape === 'trophyTruck') {
+    box(xR + 0.14, s.xd - 0.06, s.y0R + 0.14, s.tailTop + 0.48, -desertBedHW, desertBedHW, well)
+  } else if (s.desertShape === 'dakarT1') {
+    for (const sd of [-1, 1]) {
+      box(-1.06, -0.34, s.y0 + 0.12, s.beltR - 0.01, sd > 0 ? 0.64 : -(s.hwR + 0.35), sd > 0 ? s.hwR + 0.35 : -0.64, well)
+    }
+    const deckHW = s.hwMid * 0.5
+    box(xR + 0.18, s.xd - 0.04, s.tailTop - 0.28, s.tailTop + 0.42, -deckHW, deckHW, well)
   }
   // wheel wells
   for (const [wx, ht] of [[fx, halfTrackF], [rx, halfTrackR]] as [number, number][])
@@ -849,7 +879,14 @@ export function buildCar(s: CarSpec): BuiltCar {
       ['V. VENOM', 'S. KANE'], ['J. SAND', 'H. KHALID'], ['F. STRADA', 'C. MORO'], ['B. RAMOS', 'E. TORRES'], ['D. DRAKE', 'Y. SATO'],
       ['X. REAPER', 'V. HELLER'], ['N. VIPER', 'S. NOX'], ['T. THUNDER', 'O. VOLT'], ['M. MAMBA', 'J. TOXIN'],
     ]
-    const crew = crews[Math.max(0, ['hatch', 'sedan', 'coupe', 'turbo', 'classic', 'wide', 'gravel', 'asphalt', 'mountain', 'proto', 'reaper', 'viper', 'thunder', 'mamba'].indexOf(s.id))]
+    const desertCrews: Record<string, [string, string]> = {
+      savanna: ['R. SAVANNA', 'L. CRUZ'],
+      mirage: ['A. DUNE', 'M. SOLIS'],
+      hunter: ['C. HUNTER', 'E. NAVAS'],
+      sandrider: ['S. SAHARA', 'T. ALVARO'],
+      falcon: ['B. FALCON', 'D. MONTE'],
+    }
+    const crew = desertCrews[s.id] ?? crews[Math.max(0, ['hatch', 'sedan', 'coupe', 'turbo', 'classic', 'wide', 'gravel', 'asphalt', 'mountain', 'proto', 'reaper', 'viper', 'thunder', 'mamba'].indexOf(s.id))]
     const sponsors = s.livery.sponsors
     const mkDecalMat = (map: THREE.Texture, name: string, double = false) => {
       const dm = new THREE.MeshStandardMaterial({
@@ -1110,7 +1147,7 @@ export function buildCar(s: CarSpec): BuiltCar {
         vStrut.position.set(m.frontSurfX(midGY, sz) - 0.03, midGY, sz)
         noseGrp.add(vStrut)
       }
-    } else if (s.aeroStyle === 'shark') {
+    } else if (s.aeroStyle === 'shark' || s.aeroStyle === 'raid') {
       // Diagonal shark-fang twin aero strakes!
       for (const sd of [-1, 1]) {
         const fang = mesh(new THREE.BoxGeometry(0.035, gH * 0.96, 0.016), M.glossBlack, 'Mouth_SharkFang')
@@ -1180,8 +1217,8 @@ export function buildCar(s: CarSpec): BuiltCar {
     }
   }
 
-  // 5) Curved, Rounded, Contoured 3D Carbon Front Chin Lip + Flush Local-Origin Corner Winglets (ZERO floating rods!)
-  {
+  // 5) Curved 3D Carbon Front Chin Lip (tarmac/gravel rally) OR Baja Tubular Prerunner Bumper + Brushed Aluminum Bash Skidplate (5 desert raid cars!)
+  if (!isDesert) {
     const sw = m.surfaceZ(xF - 0.18, s.y0F + 0.05) + 0.025
     const lipOut = s.splitter === 'lip' ? 0.055 : 0.105
     const lipSh = new THREE.Shape()
@@ -1245,6 +1282,83 @@ export function buildCar(s: CarSpec): BuiltCar {
         noseGrp.add(canard)
       }
     }
+  } else {
+    // BAJA PRERUNNER TUBULAR BUMPER + HEAVY ANGLED ALUMINUM BASH SKIDPLATE + FRONT LED RAID LIGHTBAR!
+    const bw = hwEnd * 0.92
+    const yBump = s.y0F + 0.055
+    const xTip = m.frontSurfX(yBump, 0) + 0.095
+    // Swept main horizontal prerunner push tube + lower skid cross-tube
+    noseGrp.add(
+      mesh(
+        bentTube(
+          [
+            [xF - 0.18, yBump - 0.02, -bw],
+            [xTip - 0.02, yBump + 0.02, -bw * 0.72],
+            [xTip + 0.05, yBump + 0.04, -bw * 0.32],
+            [xTip + 0.05, yBump + 0.04, bw * 0.32],
+            [xTip - 0.02, yBump + 0.02, bw * 0.72],
+            [xF - 0.18, yBump - 0.02, bw],
+          ],
+          0.026,
+          0.08,
+          14,
+          44,
+        ),
+        M.steelPainted,
+        'Desert_PrerunnerBumper_Main',
+      ),
+    )
+    // Upper angled Baja stinger / radiator guard hoop
+    noseGrp.add(
+      mesh(
+        bentTube(
+          [
+            [xTip - 0.01, yBump + 0.02, -bw * 0.56],
+            [xTip + 0.075, yBump + 0.19, -bw * 0.36],
+            [xTip + 0.075, yBump + 0.19, bw * 0.36],
+            [xTip - 0.01, yBump + 0.02, bw * 0.56],
+          ],
+          0.022,
+          0.06,
+          12,
+          36,
+        ),
+        M.steelPainted,
+        'Desert_PrerunnerBumper_Hoop',
+      ),
+    )
+    // Heavy Brushed-Aluminum Angled Front Bash Skidplate sweeping smoothly under the front diff!
+    const skidFront = V(xTip + 0.02, yBump + 0.01, 0)
+    const skidMid = V(fx + 0.28, s.y0 - 0.02, 0)
+    const skidBack = V(fx - 0.14, s.y0 - 0.04, 0)
+    const skidW = 0.44
+    const skidSlab1 = barBetween(skidFront, skidMid, skidW * 2, 0.018, M.armorPlate)
+    skidSlab1.name = 'Desert_FrontBashSkidplate'
+    const skidSlab2 = barBetween(skidMid, skidBack, skidW * 1.85, 0.016, M.armorPlate)
+    skidSlab2.name = 'Desert_FrontBellySkid'
+    noseGrp.add(skidSlab1, skidSlab2)
+    // Skidplate reinforcing side ribs + hex armor bolts + tubular chassis struts + red recovery hooks
+    for (const sd of [-1, 1]) {
+      noseGrp.add(cylBetween(V(xTip + 0.01, yBump + 0.01, sd * (skidW - 0.03)), V(fx + 0.22, s.y0 + 0.02, sd * (skidW - 0.06)), 0.018, M.steelPainted, 10))
+      noseGrp.add(cylBetween(V(xTip + 0.05, yBump + 0.16, sd * (bw * 0.3)), V(xF - 0.1, yBump + 0.12, sd * (bw * 0.35)), 0.016, M.steelPainted, 10))
+      for (const tB of [0.18, 0.5, 0.82]) {
+        const bp = skidFront.clone().lerp(skidMid, tB)
+        const bolt = mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.012, 6), M.bolt, 'Skidplate_Bolt')
+        bolt.position.set(bp.x + 0.006, bp.y - 0.01, sd * (skidW * 0.78))
+        bolt.rotation.z = -0.45
+        noseGrp.add(bolt)
+      }
+      const shackle = mesh(new THREE.TorusGeometry(0.026, 0.0075, 10, 20), M.towRed, 'Desert_RecoveryShackle')
+      shackle.position.set(xTip + 0.05, yBump + 0.02, sd * 0.32)
+      noseGrp.add(shackle)
+    }
+    // Integrated Baja LED Raid Lightbar mounted on top of the prerunner stinger hoop (lights up with engine!)
+    const ledBarW = bw * 0.64
+    const ledBarH = mesh(new THREE.BoxGeometry(0.048, 0.042, ledBarW), M.glossBlack, 'Desert_FrontLEDBar_Housing')
+    ledBarH.position.set(xTip + 0.068, yBump + 0.225, 0)
+    const ledBarLens = mesh(new THREE.BoxGeometry(0.008, 0.026, ledBarW - 0.024), headlightMat, 'Lamp_Bulb')
+    ledBarLens.position.set(xTip + 0.094, yBump + 0.225, 0)
+    noseGrp.add(ledBarH, ledBarLens)
   }
   // hood pins + shut lines
   {
@@ -1304,8 +1418,8 @@ export function buildCar(s: CarSpec): BuiltCar {
       trimGrp.add(mir)
     }
 
-    const fcx = xR + 0.65
-    const fcy = yb(fcx) - 0.16
+    const fcx = isDesert ? xR + 0.28 : xR + 0.65
+    const fcy = yb(fcx) - (isDesert ? 0.14 : 0.16)
     const fc = fuelCap(M)
     fc.position.set(fcx + m.rearDeltaX(fcx, fcy, m.surfaceZ(fcx, fcy)), fcy, m.surfaceZ(fcx, fcy))
     fc.rotation.y = -Math.PI / 2
@@ -1416,9 +1530,10 @@ export function buildCar(s: CarSpec): BuiltCar {
       // Contoured WRC flexible mudflap bolted right onto the lower wheel arch lip!
       if (s.mudFlaps) {
         const flapTopY = Math.max(T.R * 0.92, m.bot(wx - Ra + 0.04) + 0.1)
-        const flapH = Math.max(0.15, flapTopY - T.R * 0.32)
+        const flapH = isDesert && wx < 0 ? Math.max(0.32, flapTopY - T.R * 0.26) : Math.max(0.15, flapTopY - T.R * 0.32)
         const mf = buildMudFlap(T.w + 0.045, flapH, sd, s.livery.a1, M)
         mf.position.set(wx - Ra + 0.035, flapTopY, sd * (ht + 0.01))
+        if (isDesert && wx < 0) mf.rotation.z = -0.18
         trimGrp.add(mf)
       }
     }
@@ -1587,9 +1702,9 @@ export function buildCar(s: CarSpec): BuiltCar {
     }
   }
 
-  // 3) Stepped Gloss-Black Rear Bumper Banner ('HYBRID RALLY1 WRC', curved flush along bumper shelf!)
+  // 3) Stepped Gloss-Black Rear Bumper Banner ('HYBRID RALLY1 WRC', curved flush along bumper shelf — tarmac/gravel cars only)
   const bumperStepY = s.y0R + 0.255
-  {
+  if (!isDesert) {
     const banW = hwT * 1.22
     const banPts: V3[] = []
     for (let i = 0; i <= 16; i++) {
@@ -1657,52 +1772,79 @@ export function buildCar(s: CarSpec): BuiltCar {
     rearGrp.add(tyreDecal)
   }
 
-  // 6) Non-Intersecting Curved 3D Carbon-Fiber Rally1 Diffuser Arch + FIA Rain Strobe + Clean Exhaust Bays!
+  // 6) Non-Intersecting Curved 3D Carbon-Fiber Rally1 Diffuser Arch (tarmac/gravel) OR Desert Rear Aluminum Skidplate & Tubular Bumper!
   {
     const refDiffY = s.y0R + 0.02
     const diffRearX = m.rearSurfX(refDiffY, 0) - 0.008
     // Keep central trapezoidal diffuser arch strictly INBOARD of side exhausts (or spanning wide OVER center exhausts) so ZERO bars ever cross any exhaust pipe!
     const archHalfSpan = sideEx ? Math.max(0.23, s.tipZ - 0.13) : hwT * 0.68
-    const dTopH = sideEx ? 0.148 : 0.178
-    const archSh = new THREE.Shape()
-    archSh.moveTo(-archHalfSpan, 0)
-    for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(-archHalfSpan, -archHalfSpan * 0.76, i / 5), lerp(0, dTopH, i / 5))
-    for (let i = 1; i <= 10; i++) archSh.lineTo(lerp(-archHalfSpan * 0.76, archHalfSpan * 0.76, i / 10), dTopH)
-    for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(archHalfSpan * 0.76, archHalfSpan, i / 5), lerp(dTopH, 0, i / 5))
-    archSh.lineTo(archHalfSpan - 0.028, -0.014)
-    for (let i = 4; i >= 0; i--) archSh.lineTo(lerp(archHalfSpan * 0.73, archHalfSpan - 0.028, i / 5), lerp(dTopH - 0.024, -0.014, i / 5))
-    for (let i = 9; i >= 0; i--) archSh.lineTo(lerp(-archHalfSpan * 0.73, archHalfSpan * 0.73, i / 10), dTopH - 0.024)
-    for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(-archHalfSpan * 0.73, -archHalfSpan + 0.028, i / 5), lerp(dTopH - 0.024, -0.014, i / 5))
-    archSh.closePath()
+    if (!isDesert) {
+      const dTopH = sideEx ? 0.148 : 0.178
+      const archSh = new THREE.Shape()
+      archSh.moveTo(-archHalfSpan, 0)
+      for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(-archHalfSpan, -archHalfSpan * 0.76, i / 5), lerp(0, dTopH, i / 5))
+      for (let i = 1; i <= 10; i++) archSh.lineTo(lerp(-archHalfSpan * 0.76, archHalfSpan * 0.76, i / 10), dTopH)
+      for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(archHalfSpan * 0.76, archHalfSpan, i / 5), lerp(dTopH, 0, i / 5))
+      archSh.lineTo(archHalfSpan - 0.028, -0.014)
+      for (let i = 4; i >= 0; i--) archSh.lineTo(lerp(archHalfSpan * 0.73, archHalfSpan - 0.028, i / 5), lerp(dTopH - 0.024, -0.014, i / 5))
+      for (let i = 9; i >= 0; i--) archSh.lineTo(lerp(-archHalfSpan * 0.73, archHalfSpan * 0.73, i / 10), dTopH - 0.024)
+      for (let i = 1; i <= 5; i++) archSh.lineTo(lerp(-archHalfSpan * 0.73, -archHalfSpan + 0.028, i / 5), lerp(dTopH - 0.024, -0.014, i / 5))
+      archSh.closePath()
 
-    const archGeo = new THREE.ExtrudeGeometry(archSh, { depth: 0.13, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, curveSegments: 4 })
-    archGeo.rotateY(Math.PI / 2)
-    bendToRear(archGeo, refDiffY, 0)
-    const archMesh = mesh(archGeo, M.carbonGloss, 'Diffuser_Arch_Bridge')
-    archMesh.position.set(diffRearX, s.y0R - 0.008, 0)
-    rearGrp.add(archMesh)
+      const archGeo = new THREE.ExtrudeGeometry(archSh, { depth: 0.13, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, curveSegments: 4 })
+      archGeo.rotateY(Math.PI / 2)
+      bendToRear(archGeo, refDiffY, 0)
+      const archMesh = mesh(archGeo, M.carbonGloss, 'Diffuser_Arch_Bridge')
+      archMesh.position.set(diffRearX, s.y0R - 0.008, 0)
+      rearGrp.add(archMesh)
 
-    // Venturi floor tray strictly within archHalfSpan (and below tipY - 0.065) so exhaust tailpipes NEVER pierce through it!
-    const rampGeo = new THREE.BoxGeometry(0.38, 0.01, archHalfSpan * 1.84, 1, 1, 10)
-    bendToRear(rampGeo, s.y0R, 0)
-    const ramp = mesh(rampGeo, M.carbonGloss, 'Diffuser_VenturiRamp')
-    ramp.position.set(diffRearX + 0.2, s.y0R - 0.018, 0)
-    ramp.rotation.z = -0.06
-    rearGrp.add(ramp)
+      // Venturi floor tray strictly within archHalfSpan (and below tipY - 0.065) so exhaust tailpipes NEVER pierce through it!
+      const rampGeo = new THREE.BoxGeometry(0.38, 0.01, archHalfSpan * 1.84, 1, 1, 10)
+      bendToRear(rampGeo, s.y0R, 0)
+      const ramp = mesh(rampGeo, M.carbonGloss, 'Diffuser_VenturiRamp')
+      ramp.position.set(diffRearX + 0.2, s.y0R - 0.018, 0)
+      ramp.rotation.z = -0.06
+      rearGrp.add(ramp)
 
-    // Shark-fin aero strakes placed strictly clear of exhaust pipes!
-    const strakeZs = sideEx ? [-archHalfSpan * 0.56, -archHalfSpan * 0.22, archHalfSpan * 0.22, archHalfSpan * 0.56] : [-0.38, -0.22, 0.22, 0.38]
-    for (const zf of strakeZs) {
-      const finSh = new THREE.Shape()
-      finSh.moveTo(0, 0)
-      finSh.lineTo(0.28, 0.012)
-      finSh.lineTo(0.28, 0.105)
-      finSh.lineTo(0.025, 0.115)
-      finSh.quadraticCurveTo(-0.012, 0.05, 0, 0)
-      const fg = extrudeShape(finSh, 0.008, 0.002)
-      const finM = mesh(fg, M.carbonGloss, 'Diffuser_SharkFin')
-      finM.position.set(m.rearSurfX(refDiffY, zf) + 0.008, s.y0R - 0.022, zf)
-      rearGrp.add(finM)
+      // Shark-fin aero strakes placed strictly clear of exhaust pipes!
+      const strakeZs = sideEx ? [-archHalfSpan * 0.56, -archHalfSpan * 0.22, archHalfSpan * 0.22, archHalfSpan * 0.56] : [-0.38, -0.22, 0.22, 0.38]
+      for (const zf of strakeZs) {
+        const finSh = new THREE.Shape()
+        finSh.moveTo(0, 0)
+        finSh.lineTo(0.28, 0.012)
+        finSh.lineTo(0.28, 0.105)
+        finSh.lineTo(0.025, 0.115)
+        finSh.quadraticCurveTo(-0.012, 0.05, 0, 0)
+        const fg = extrudeShape(finSh, 0.008, 0.002)
+        const finM = mesh(fg, M.carbonGloss, 'Diffuser_SharkFin')
+        finM.position.set(m.rearSurfX(refDiffY, zf) + 0.008, s.y0R - 0.022, zf)
+        rearGrp.add(finM)
+      }
+    } else {
+      // Heavy Rear Aluminum Departure Skidplate + Tubular Desert Rear Bumper Bar!
+      const rSkid = barBetween(V(diffRearX + 0.02, s.y0R + 0.015, 0), V(rx - 0.22, s.y0 - 0.02, 0), archHalfSpan * 2.1, 0.016, M.armorPlate)
+      rSkid.name = 'Desert_RearSkidplate'
+      rearGrp.add(rSkid)
+      const rbW = hwT * 0.88
+      rearGrp.add(
+        mesh(
+          bentTube(
+            [
+              [xR + 0.16, s.y0R + 0.04, -rbW],
+              [diffRearX - 0.04, s.y0R + 0.02, -rbW * 0.72],
+              [diffRearX - 0.06, s.y0R + 0.01, 0],
+              [diffRearX - 0.04, s.y0R + 0.02, rbW * 0.72],
+              [xR + 0.16, s.y0R + 0.04, rbW],
+            ],
+            0.023,
+            0.08,
+            12,
+            36,
+          ),
+          M.steelPainted,
+          'Desert_RearTubularBumper',
+        ),
+      )
     }
 
     // Central FIA WRC Rain / Hybrid Safety LED Cluster (positioned cleanly below center exhausts when center-exit, or centered in diffuser!)
@@ -1973,8 +2115,8 @@ export function buildCar(s: CarSpec): BuiltCar {
         return [...c2, ...c2.slice(1, -1).reverse().map(([z, y]) => [-z, y] as P2)]
       })
       trimGrp.add(mesh(loft(rxs, rr), M.paint, 'Roof_Scoop'))
-      const inlet = mesh(new THREE.BoxGeometry(0.006, 0.088, 0.28), M.meshGrille, 'Scoop_Mesh')
-      inlet.position.set(rxs[0] - 0.015, roofCrownY(rxs[0], 0) + 0.044, 0)
+      const inlet = mesh(new THREE.BoxGeometry(0.006, isDesert ? 0.068 : 0.088, isDesert ? 0.24 : 0.28), M.meshGrille, 'Scoop_Mesh')
+      inlet.position.set(isDesert ? rxs[1] + 0.015 : rxs[0] - 0.015, roofCrownY(isDesert ? rxs[1] : rxs[0], 0) + (isDesert ? 0.036 : 0.044), 0)
       trimGrp.add(inlet)
     }
     if (s.roofLights) {
@@ -2043,6 +2185,7 @@ export function buildCar(s: CarSpec): BuiltCar {
     wear: s.dirt + 0.25,
     stencil: s.wheelLettering,
     rimColor: T.rimColor,
+    beadlock: isDesert,
   }
   const wheelGrp = new THREE.Group()
   wheelGrp.name = 'Wheels'
@@ -2053,7 +2196,12 @@ export function buildCar(s: CarSpec): BuiltCar {
       const w = buildWheel(wspec, M, sd)
       w.name = `Wheel_${tag}${sd > 0 ? 'R' : 'L'}`
       w.position.set(wx, T.R, sd * ht)
-      w.userData.restY = T.R
+      if (isDesert) {
+        w.updateMatrixWorld(true)
+        const minLugY = new THREE.Box3().setFromObject(w.getObjectByName('Tire')!).min.y
+        w.position.y -= minLugY
+      }
+      w.userData.restY = w.position.y
       w.userData.isFront = tag === 'F'
       wheelGrp.add(w)
       wheels.push(w)
@@ -2131,9 +2279,9 @@ export function buildCar(s: CarSpec): BuiltCar {
   }
 
   // ------------------------------------------------------------ chassis, beefy rally suspension, centered exhaust
-  const strutTop = T.R + 0.48
-  const front = buildAxle({ x: fx, halfTrack: halfTrackF, R: T.R, front: true, drive: true, strutTopY: strutTop }, M)
-  const rear = buildAxle({ x: rx, halfTrack: halfTrackR, R: T.R, front: false, drive: true, strutTopY: strutTop }, M)
+  const strutTop = isDesert ? T.R + 0.62 : T.R + 0.48
+  const front = buildAxle({ x: fx, halfTrack: halfTrackF, R: T.R, front: true, drive: true, strutTopY: strutTop, desert: isDesert }, M)
+  const rear = buildAxle({ x: rx, halfTrack: halfTrackR, R: T.R, front: false, drive: true, strutTopY: strutTop, desert: isDesert }, M)
   chassis.add(front, rear)
 
   const suspGroups = [
@@ -2278,7 +2426,7 @@ export function buildCar(s: CarSpec): BuiltCar {
   }
   setEngineLights(0, false)
 
-  if (s.openRear) {
+  if (s.openRear && !isDesert) {
     for (let i = 0; i < 6; i++) {
       const l = mesh(new THREE.BoxGeometry(0.035, 0.012, 0.92), M.satinBlack, 'Louvre_Blade')
       l.position.set(xR + 0.6 + i * 0.09, s.tailTop + 0.05 - i * 0.003, 0)
@@ -2287,6 +2435,371 @@ export function buildCar(s: CarSpec): BuiltCar {
     }
     const fy = s.tailTop - 0.1
     for (const sd of [-1, 1]) chassis.add(mesh(bentTube([[xBulk - 0.1, floorY + 0.1, sd * 0.45], [xR + 0.9, fy, sd * 0.5], [xR + 0.35, s.y0R + 0.2, sd * 0.4]], 0.017, 0.15, 12), M.cage, 'Subframe_Tube'))
+  }
+
+  // ============================================================
+  // DEDICATED DESERT RAID SILHOUETTE PACK (ONLY THE 5 DESERT CARS!)
+  // - 'trophyTruck' (savanna, falcon): Open Baja rear tubular bed cage, bed radiator + twin fans,
+  //   race-number dorsal shark-fin, angled 38" beadlock spare wheel + Y-straps, high LED chase bar!
+  // - 'dakarT1' (mirage, hunter, sandrider): Exposed angled side-pod spare tires, painted flying-buttress
+  //   rear haunches + tail-fins, open louvered rear radiator deck + fans, roof aero fins & dune whip flag!
+  // ============================================================
+  let desertWhip: BuiltDesertWhip | null = null
+  if (s.desertShape === 'trophyTruck') {
+    const bedGrp = new THREE.Group()
+    bedGrp.name = 'Desert_TrophyTruck_Bed'
+    const strapMat = s.harnessRed ? M.harnessRed : M.strapYellow
+    const bedFloorY = s.y0R + 0.145
+    const railZ = desertBedHW - 0.045
+    const cabBackX = s.xd - 0.05
+    const tailInX = xR + 0.18
+    const cabTopY = roofEdgeY(s.xc) - 0.015
+    const cabTopZ = zt(s.xc) - 0.02
+
+    // Ribbed dark tread-plate pickup bed floor
+    const bedFloor = mesh(new THREE.BoxGeometry(cabBackX - tailInX + 0.06, 0.022, desertBedHW * 1.96), M.checker, 'Trophy_BedFloor')
+    bedFloor.position.set((cabBackX + tailInX) * 0.5, bedFloorY, 0)
+    bedGrp.add(bedFloor)
+
+    // Full 3D Chromoly Baja Rear Space-Frame Cage (cab roof -> shock-tower hoops -> rear tailgate rails!)
+    const cageR = 0.022
+    const hoopY = s.tailTop + 0.26
+    for (const sd of [-1, 1]) {
+      // Main sweeping Trophy diagonal backstay from upper cab roof down to rear bed rail
+      bedGrp.add(
+        mesh(
+          bentTube(
+            [
+              [s.xc + 0.02, cabTopY, sd * cabTopZ],
+              [cabBackX - 0.12, cabTopY - 0.06, sd * (cabTopZ + 0.04)],
+              [rx + 0.12, hoopY, sd * railZ],
+              [tailInX + 0.04, s.tailTop + 0.02, sd * railZ],
+              [tailInX + 0.04, bedFloorY + 0.04, sd * railZ],
+            ],
+            cageR,
+            0.14,
+            12,
+            40,
+          ),
+          M.cage,
+          `Trophy_CageMain_${sd > 0 ? 'R' : 'L'}`,
+        ),
+      )
+      // Rear shock-tower vertical upright + horizontal bed top rail
+      bedGrp.add(cylBetween(V(rx, bedFloorY + 0.02, sd * railZ), V(rx + 0.12, hoopY, sd * railZ), cageR, M.cage, 12))
+      bedGrp.add(cylBetween(V(cabBackX, s.beltR - 0.02, sd * railZ), V(tailInX + 0.04, s.tailTop + 0.02, sd * railZ), 0.019, M.cage, 10))
+      bedGrp.add(cylBetween(V(cabBackX, bedFloorY + 0.04, sd * (railZ - 0.08)), V(rx + 0.12, hoopY - 0.04, sd * railZ), 0.016, M.cage, 10))
+
+      // Iconic anodized piggyback nitrogen bypass canisters strapped to upper cage tubes behind cab!
+      const canA = V(cabBackX - 0.02, cabTopY - 0.04, sd * (cabTopZ + 0.065))
+      const canB = V(cabBackX - 0.34, cabTopY - 0.2, sd * (cabTopZ + 0.095))
+      const canBody = cylBetween(canA, canB, 0.036, M.caliper, 16)
+      canBody.name = 'Trophy_NitrogenCanister'
+      bedGrp.add(canBody)
+      for (const endP of [canA, canB]) {
+        const cap = mesh(new THREE.SphereGeometry(0.037, 14, 10), M.aluminium, 'Canister_EndCap')
+        cap.position.copy(endP)
+        bedGrp.add(cap)
+      }
+    }
+    // Crossbars + X-brace over rear axle bay
+    bedGrp.add(cylBetween(V(rx + 0.12, hoopY, -railZ), V(rx + 0.12, hoopY, railZ), cageR, M.cage, 12))
+    bedGrp.add(cylBetween(V(cabBackX - 0.12, cabTopY - 0.06, -cabTopZ), V(cabBackX - 0.12, cabTopY - 0.06, cabTopZ), 0.019, M.cage, 10))
+    bedGrp.add(cylBetween(V(tailInX + 0.04, s.tailTop + 0.02, -railZ), V(tailInX + 0.04, s.tailTop + 0.02, railZ), 0.019, M.cage, 10))
+    bedGrp.add(cylBetween(V(rx + 0.12, hoopY, -railZ), V(tailInX + 0.04, bedFloorY + 0.1, railZ), 0.015, M.cage, 10))
+    bedGrp.add(cylBetween(V(rx + 0.12, hoopY, railZ), V(tailInX + 0.04, bedFloorY + 0.1, -railZ), 0.015, M.cage, 10))
+
+    // Bed-Mounted Tilted Aluminum Cooling Radiator + Dual Electric Fans right behind the single cab!
+    {
+      const radGrp = new THREE.Group()
+      radGrp.name = 'Trophy_BedRadiator'
+      const radCore = mesh(new THREE.BoxGeometry(0.055, 0.44, 0.78), M.aluminium, 'BedRad_Core')
+      const radShroud = mesh(new THREE.BoxGeometry(0.072, 0.48, 0.82), M.satinBlack, 'BedRad_Shroud')
+      radShroud.position.x = 0.012
+      radGrp.add(radShroud, radCore)
+      for (const fz of [-0.2, 0.2]) {
+        const ring = mesh(new THREE.TorusGeometry(0.16, 0.014, 10, 24), M.glossBlack, 'BedRad_FanRing')
+        ring.rotation.y = Math.PI / 2
+        ring.position.set(-0.032, 0, fz)
+        const hub = mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.03, 16), M.aluminiumDark, 'BedRad_FanHub')
+        hub.rotation.z = Math.PI / 2
+        hub.position.set(-0.034, 0, fz)
+        radGrp.add(ring, hub)
+        for (let b = 0; b < 7; b++) {
+          const ang = (b / 7) * Math.PI * 2
+          const blade = mesh(new THREE.BoxGeometry(0.012, 0.135, 0.036), M.plasticTrim, 'BedRad_FanBlade')
+          blade.position.set(-0.032, Math.cos(ang) * 0.085, fz + Math.sin(ang) * 0.085)
+          blade.rotation.x = ang + 0.35
+          blade.rotation.y = 0.28
+          radGrp.add(blade)
+        }
+      }
+      radGrp.position.set(cabBackX - 0.3, s.tailTop + 0.12, 0)
+      radGrp.rotation.z = 0.62
+      bedGrp.add(radGrp)
+    }
+
+    // Iconic Baja Vertical Race Number Shark-Fin Plate (#300 / #321) sticking up behind the cab!
+    {
+      const finSh = new THREE.Shape()
+      finSh.moveTo(0, 0)
+      finSh.lineTo(0.48, 0)
+      finSh.lineTo(0.38, 0.3)
+      finSh.lineTo(0.04, 0.32)
+      finSh.closePath()
+      const finGeo = extrudeShape(finSh, 0.016, 0.003)
+      const finMesh = mesh(finGeo, M.carbonGloss, 'Trophy_NumberSharkFin')
+      const finX = cabBackX - 0.58
+      const finY = cabTopY - 0.02
+      finMesh.position.set(finX, finY, 0)
+      bedGrp.add(finMesh)
+      for (const sd of [-1, 1]) {
+        const numPlate = decalBanner(0.24, 0.16, `#${s.livery.number}`, 'TROPHY', '#0b0d12', '#ffffff', s.livery.a1)
+        numPlate.position.set(finX + 0.22, finY + 0.155, sd * 0.0125)
+        if (sd < 0) numPlate.rotation.y = Math.PI
+        numPlate.name = `Trophy_NumberPlate_${sd > 0 ? 'R' : 'L'}`
+        bedGrp.add(numPlate)
+      }
+    }
+
+    // Exposed Angled 38" Beadlock Spare Tire rising prominently above the open Trophy bed!
+    {
+      const sparePivot = new THREE.Group()
+      sparePivot.name = 'Trophy_BedSpare_Assembly'
+      const sp = buildWheel(wspec, M, 1)
+      sp.name = 'Trophy_BedSpare'
+      sp.getObjectByName('Static')!.visible = false
+      sp.getObjectByName('BrakeDisc')!.visible = false
+      sp.scale.setScalar(0.94)
+      sp.rotation.x = -Math.PI / 2 // outer beadlock rim face points +Y (upward!)
+      sparePivot.add(sp)
+      const spX = xR + 0.68
+      const spY = s.tailTop - 0.01
+      sparePivot.position.set(spX, spY, 0)
+      sparePivot.rotation.z = -0.44 // front edge dips into bed, rear knobby tread rises proudly over tailgate!
+      bedGrp.add(sparePivot)
+
+      // Crossed heavy Baja Y-ratchet tie-down straps anchoring the spare wheel to the cage rails
+      for (const sd of [-1, 1]) {
+        bedGrp.add(
+          mesh(
+            bentTube(
+              [
+                [rx + 0.12, hoopY - 0.05, sd * (railZ - 0.04)],
+                [spX + 0.06, spY + 0.22, sd * 0.16],
+                [spX - 0.18, spY + 0.34, 0],
+                [tailInX + 0.08, s.tailTop + 0.02, -sd * (railZ - 0.06)],
+              ],
+              0.012,
+              0.04,
+              8,
+              28,
+            ),
+            strapMat,
+            `Trophy_SpareStrap_${sd > 0 ? 'R' : 'L'}`,
+          ),
+        )
+      }
+    }
+
+    // High-Mounted Baja Rear LED Dust Chase Safety Bar across the upper bed cage hoop
+    {
+      const cbY = hoopY + 0.036
+      const cbX = rx + 0.1
+      const cbBar = mesh(new THREE.BoxGeometry(0.042, 0.038, 0.64), M.glossBlack, 'Desert_RearChaseBar')
+      cbBar.position.set(cbX, cbY, 0)
+      bedGrp.add(cbBar)
+      for (const [cz, mat] of [[-0.24, M.ledAmber], [-0.12, brakeMat], [0, reverseMat], [0.12, brakeMat], [0.24, M.ledAmber]] as [number, THREE.Material][]) {
+        const seg = mesh(new THREE.BoxGeometry(0.012, 0.024, 0.095), mat, 'ChaseBar_LED')
+        seg.position.set(cbX - 0.022, cbY, cz)
+        bedGrp.add(seg)
+      }
+    }
+
+    // Flexible Baja Desert Safety Whip Flag mounted on right chromoly bed cage hoop (live physics!)
+    desertWhip = buildDesertWhip({
+      basePos: V(rx + 0.12, hoopY + 0.01, railZ - 0.02),
+      length: 1.02,
+      flagColor: '#eb2414',
+      accentHex: s.livery.a1,
+      numberStr: s.livery.number,
+      mats: M,
+    })
+    bedGrp.add(desertWhip.group)
+
+    trimGrp.add(bedGrp)
+  } else if (s.desertShape === 'dakarT1') {
+    const dakarGrp = new THREE.Group()
+    dakarGrp.name = 'Desert_DakarT1_Kit'
+    const strapMat = s.harnessRed ? M.harnessRed : M.strapYellow
+
+    // 1) Exposed Recessed Angled Side-Pod Spare Tires nestled deep behind doors ahead of rear fenders (Ford Raptor T1+ signature!)
+    for (const sd of [-1, 1] as (-1 | 1)[]) {
+      const podPivot = new THREE.Group()
+      podPivot.name = `Dakar_SideSpare_${sd > 0 ? 'R' : 'L'}`
+      const sp = buildWheel(wspec, M, sd)
+      sp.getObjectByName('Static')!.visible = false
+      sp.getObjectByName('BrakeDisc')!.visible = false
+      sp.scale.setScalar(0.74)
+      podPivot.add(sp)
+      podPivot.position.set(-0.74, 0.84, sd * 0.74)
+      podPivot.rotation.order = 'YXZ'
+      podPivot.rotation.y = sd * 0.22
+      podPivot.rotation.x = -sd * 0.34 // top tilts deeply inward inside the sculpted side pod!
+      dakarGrp.add(podPivot)
+
+      // Heavy ratchet strap clamping the recessed side-pod spare tire cleanly
+      dakarGrp.add(
+        mesh(
+          bentTube(
+            [
+              [-0.74, 1.15, sd * 0.65],
+              [-0.72, 0.99, sd * 0.84],
+              [-0.76, 0.7, sd * 0.9],
+              [-0.74, 0.56, sd * 0.72],
+            ],
+            0.011,
+            0.04,
+            8,
+            24,
+          ),
+          strapMat,
+          `Dakar_SideSpareStrap_${sd > 0 ? 'R' : 'L'}`,
+        ),
+      )
+
+      // Sculpted Carbon Side-Pod Pocket Frame & Intake Cowl Lip framing the recessed spare wheel!
+      dakarGrp.add(
+        mesh(
+          bentTube(
+            [
+              [-0.35, s.beltR - 0.04, sd * 0.78],
+              [-0.35, s.y0 + 0.15, sd * 0.88],
+              [-1.04, s.y0 + 0.15, sd * 0.94],
+              [-1.04, s.beltR - 0.03, sd * 0.86],
+            ],
+            0.015,
+            0.04,
+            10,
+            32,
+          ),
+          M.carbonGloss,
+          `Dakar_SidePodBezel_${sd > 0 ? 'R' : 'L'}`,
+        ),
+      )
+    }
+
+    // 2) Seamless Sculpted Painted Flying-Buttress Rear Haunches with Integrated Trailing Crest (Photos 2 & 3!)
+    for (const sd of [-1, 1] as (-1 | 1)[]) {
+      const nSt = 8
+      const bXs: number[] = []
+      const bRings: P2[][] = []
+      const crestPts: V3[] = []
+      const xStart = xR + 0.03
+      const xEnd = s.xc + 0.08
+      const zTailFlush = Math.min(s.hwTail * 0.88, m.surfaceZ(xStart + 0.04, s.tailTop - 0.04) - 0.01)
+      for (let i = 0; i <= nSt; i++) {
+        const t = i / nSt // 0 = rear tail crest (xR+0.03), 1 = roof C-pillar shoulder (s.xc+0.08)
+        const xx = lerp(xStart, xEnd, t)
+        bXs.push(xx)
+        // Outer & inner Z boundaries of the sculpted painted buttress sail tapering cleanly into body skin
+        const zOutAbs = lerp(zTailFlush, zt(s.xc) + 0.015, Math.pow(t, 0.86))
+        const thickZ = lerp(0.15, 0.11, t)
+        const zInAbs = Math.max(0.36, zOutAbs - thickZ)
+        // Integrated subtle trailing Dakar duck-kick right at t = 0..0.18!
+        const kick = 0.055 * Math.exp(-Math.pow(t / 0.16, 2))
+        const yTopB = lerp(s.tailTop + 0.15, roofEdgeY(s.xc) + 0.005, Math.pow(t, 0.8)) + 0.025 * Math.sin(Math.PI * t) + kick
+        const yBotB = lerp(s.tailTop - 0.16, roofEdgeY(s.xc) - 0.24, t)
+        const zA = sd > 0 ? zInAbs : -zOutAbs
+        const zB = sd > 0 ? zOutAbs : -zInAbs
+        const zM = (zA + zB) * 0.5
+        bRings.push([
+          [zM, yBotB],
+          [zB, yBotB + 0.02],
+          [zB, yTopB - 0.018],
+          [zM, yTopB],
+          [zA, yTopB - 0.018],
+          [zA, yBotB + 0.02],
+        ])
+        crestPts.push([xx, yTopB + 0.003, sd * ((zInAbs + zOutAbs) * 0.5)])
+      }
+      const butMesh = mesh(loft(bXs, bRings, 0.9), M.paint, `Dakar_FlyingButtress_${sd > 0 ? 'R' : 'L'}`)
+      dakarGrp.add(butMesh)
+      dakarGrp.add(mesh(bentTube(crestPts, 0.0085, 0.04, 8, 28), M.carbonGloss, `Dakar_ButtressCrest_${sd > 0 ? 'R' : 'L'}`))
+
+      // Small vertical roof trailing aero fin on C-pillar roof edge (exact Photo 3 detail!)
+      const rfSh = new THREE.Shape()
+      rfSh.moveTo(0, 0)
+      rfSh.lineTo(0.24, 0)
+      rfSh.lineTo(0.04, 0.075)
+      rfSh.lineTo(0, 0.068)
+      rfSh.closePath()
+      const rfMesh = mesh(extrudeShape(rfSh, 0.01, 0.002), M.carbonGloss, `Dakar_RoofAeroFin_${sd > 0 ? 'R' : 'L'}`)
+      rfMesh.position.set(s.xc + 0.02, roofEdgeY(s.xc) - 0.005, sd * (zt(s.xc) - 0.02))
+      dakarGrp.add(rfMesh)
+    }
+
+    // 3) Open Recessed Rear Center Cooling Deck + Dual Electric Cooling Fans + Chromoly Frame Rails + Rear Chase LED Bar!
+    {
+      const deckX = (xR + 0.22 + (s.xd - 0.08)) * 0.5
+      const deckL = Math.max(0.65, s.xd - 0.1 - (xR + 0.22))
+      const deckY = s.tailTop - 0.18
+      const deckTray = mesh(new THREE.BoxGeometry(deckL, 0.018, s.hwMid * 0.94), M.meshGrille, 'Dakar_RearCoolingDeck')
+      deckTray.position.set(deckX, deckY, 0)
+      deckTray.rotation.z = -0.14
+      dakarGrp.add(deckTray)
+      for (const fz of [-0.21, 0.21]) {
+        const ring = mesh(new THREE.TorusGeometry(0.16, 0.016, 10, 24), M.satinBlack, 'Dakar_RearFanShroud')
+        ring.rotation.x = Math.PI / 2
+        ring.rotation.y = -0.14
+        ring.position.set(deckX, deckY + 0.02, fz)
+        const hub = mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.024, 14), M.aluminiumDark, 'Dakar_RearFanHub')
+        hub.position.set(deckX, deckY + 0.02, fz)
+        dakarGrp.add(ring, hub)
+      }
+      // Louvered dark aero vents across the open rear cooling bay
+      for (let i = 0; i < 4; i++) {
+        const lvX = lerp(s.xd - 0.18, xR + 0.34, i / 3)
+        const lvY = lerp(s.tailTop - 0.02, s.tailTop - 0.16, i / 3)
+        const lvBar = mesh(new THREE.BoxGeometry(0.055, 0.012, s.hwMid * 0.88), M.satinBlack, 'Dakar_RearLouver')
+        lvBar.position.set(lvX, lvY, 0)
+        lvBar.rotation.z = -0.34
+        dakarGrp.add(lvBar)
+      }
+      // Chromoly structural diagonals inside the open rear deck
+      for (const sd of [-1, 1]) {
+        dakarGrp.add(cylBetween(V(s.xd - 0.08, s.tailTop - 0.04, sd * 0.38), V(xR + 0.24, s.tailTop - 0.18, sd * 0.42), 0.018, M.cage, 10))
+      }
+      // High-mounted Dakar Rear LED Dust Chase Bar bridging between the flying buttresses
+      const cbX = xR + 0.18
+      const cbY = s.tailTop + 0.11
+      const cbBar = mesh(new THREE.BoxGeometry(0.04, 0.036, 0.68), M.glossBlack, 'Desert_RearChaseBar')
+      cbBar.position.set(cbX, cbY, 0)
+      dakarGrp.add(cbBar)
+      for (const [cz, mat] of [[-0.25, M.ledAmber], [-0.12, brakeMat], [0, reverseMat], [0.12, brakeMat], [0.25, M.ledAmber]] as [number, THREE.Material][]) {
+        const seg = mesh(new THREE.BoxGeometry(0.012, 0.022, 0.1), mat, 'ChaseBar_LED')
+        seg.position.set(cbX - 0.02, cbY, cz)
+        dakarGrp.add(seg)
+      }
+    }
+
+    // 4) Realistic Flexible Fiberglass Desert Dune Safety Whip + Ripstop Cloth Flag (live spring-damper & wind physics!)
+    {
+      const wfX = s.xc + 0.08
+      const wfY = roofCrownY(wfX, 0.2) - 0.008
+      const wfZ = 0.2
+      desertWhip = buildDesertWhip({
+        basePos: V(wfX, wfY, wfZ),
+        length: 0.72,
+        flagColor: '#e61c1a',
+        accentHex: s.livery.a1,
+        numberStr: s.livery.number,
+        mats: M,
+      })
+      dakarGrp.add(desertWhip.group)
+    }
+
+    trimGrp.add(dakarGrp)
   }
 
   // collision proxies (hidden) following UE naming
@@ -2326,6 +2839,7 @@ export function buildCar(s: CarSpec): BuiltCar {
     lv.chromeSide?.dispose()
     lv.chromeSideL?.dispose()
     lv.chromeTop?.dispose()
+    desertWhip?.dispose()
   }
   const exAnchorZ = s.exhaustKind === 'centerDual' || s.exhaustKind === 'centerOval' ? 0 : s.tipZ
   const anchors: BuiltCar['anchors'] = {
@@ -2350,6 +2864,7 @@ export function buildCar(s: CarSpec): BuiltCar {
     headlightMat,
     drlMat,
     setEngineLights,
+    updateWhip: desertWhip?.update,
     mats: M,
     paint,
     shell,

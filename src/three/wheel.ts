@@ -19,6 +19,8 @@ export interface WheelSpec {
   wear: number
   stencil?: boolean
   rimColor?: number
+  /** off-road Method-style bolted anodized beadlock outer clamp ring (desert raid trucks/buggies) */
+  beadlock?: boolean
 }
 
 /** Bulging toroidal sidewall shell with outward-facing winding & readable non-mirrored polar UVs */
@@ -609,6 +611,40 @@ function buildRim(s: WheelSpec, M: Mats) {
   valve.position.set(rr * 0.91, 0, hw - 0.022)
   valve.rotation.z = Math.PI / 2
   g.add(valve)
+
+  // Method-style bolted anodized outer beadlock ring (desert Trophy Truck & Dakar T1+ wheels only)
+  if (s.beadlock) {
+    const blSh = new THREE.Shape()
+    blSh.absarc(0, 0, rr + 0.002, 0, Math.PI * 2, false)
+    const blHole = new THREE.Path()
+    blHole.absarc(0, 0, rr - 0.028, 0, Math.PI * 2, true)
+    blSh.holes.push(blHole)
+    const blGeo = new THREE.ExtrudeGeometry(blSh, {
+      depth: 0.011,
+      bevelEnabled: true,
+      bevelThickness: 0.003,
+      bevelSize: 0.003,
+      bevelSegments: 2,
+      curveSegments: 48,
+    })
+    const blRing = new THREE.Mesh(blGeo, M.caliper)
+    blRing.position.z = hw - 0.016
+    blRing.name = 'Beadlock_Ring'
+    g.add(blRing)
+
+    const boltGeo = new THREE.CylinderGeometry(0.0048, 0.0048, 0.008, 6)
+    boltGeo.rotateX(Math.PI / 2)
+    const boltR = rr - 0.013
+    const bolts = new THREE.InstancedMesh(boltGeo, M.chrome, 16)
+    const bm = new THREE.Matrix4()
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2
+      bm.makeTranslation(Math.cos(a) * boltR, Math.sin(a) * boltR, hw - 0.002)
+      bolts.setMatrixAt(i, bm)
+    }
+    bolts.name = 'Beadlock_Bolts'
+    g.add(bolts)
+  }
 
   g.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) {

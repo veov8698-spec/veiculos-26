@@ -9,6 +9,13 @@ import wrapCrimsonUrl from './assets/wrap_crimson.jpg'
 import wrapVioletUrl from './assets/wrap_violet.jpg'
 import wrapCobaltUrl from './assets/wrap_cobalt.jpg'
 import wrapToxicUrl from './assets/wrap_toxic.jpg'
+import wrapLionUrl from './assets/wrap_lion.jpg'
+import wrapVoltUrl from './assets/wrap_volt.jpg'
+import wrapSavannaUrl from './assets/wrap_savanna.jpg'
+import wrapMirageUrl from './assets/wrap_mirage.jpg'
+import wrapHunterUrl from './assets/wrap_hunter.jpg'
+import wrapSandriderUrl from './assets/wrap_sandrider.jpg'
+import wrapFalconUrl from './assets/wrap_falcon.jpg'
 
 export interface Livery {
   base: string
@@ -44,7 +51,7 @@ export interface LiveryCtx {
 const H = 1.6
 const ZR = 1.25
 
-type WrapKey = 'bull' | 'puma' | 'wolf' | 'crimson' | 'violet' | 'cobalt' | 'toxic'
+type WrapKey = 'bull' | 'puma' | 'wolf' | 'crimson' | 'violet' | 'cobalt' | 'toxic' | 'lion' | 'volt' | 'savanna' | 'mirage' | 'hunter' | 'sandrider' | 'falcon'
 const WRAP_URLS: Record<WrapKey, string> = {
   bull: wrapBullUrl,
   puma: wrapPumaUrl,
@@ -53,6 +60,13 @@ const WRAP_URLS: Record<WrapKey, string> = {
   violet: wrapVioletUrl,
   cobalt: wrapCobaltUrl,
   toxic: wrapToxicUrl,
+  lion: wrapLionUrl,
+  volt: wrapVoltUrl,
+  savanna: wrapSavannaUrl,
+  mirage: wrapMirageUrl,
+  hunter: wrapHunterUrl,
+  sandrider: wrapSandriderUrl,
+  falcon: wrapFalconUrl,
 }
 const wrapImgs: Record<WrapKey, HTMLImageElement | null> = {
   bull: null,
@@ -62,6 +76,13 @@ const wrapImgs: Record<WrapKey, HTMLImageElement | null> = {
   violet: null,
   cobalt: null,
   toxic: null,
+  lion: null,
+  volt: null,
+  savanna: null,
+  mirage: null,
+  hunter: null,
+  sandrider: null,
+  falcon: null,
 }
 let preloadPromise: Promise<void> | null = null
 
@@ -151,6 +172,20 @@ function getArtConfig(pattern: number): { key: WrapKey; filter: string; alpha: n
       return { key: 'cobalt', filter: 'contrast(1.08) saturate(1.1)', alpha: 1.0 }
     case 13: // Toxic Mamba — emerald / mint on black
       return { key: 'toxic', filter: 'contrast(1.08) saturate(1.1)', alpha: 1.0 }
+    case 14: // Lion DKR — white/black/red + sun discs
+      return { key: 'lion', filter: 'contrast(1.05) saturate(1.1)', alpha: 1.0, skipExtraSil: true }
+    case 15: // Volt RS — anthracite pinstripe + signal red
+      return { key: 'volt', filter: 'contrast(1.08) saturate(1.1)', alpha: 1.0 }
+    case 16: // Savanna GR — white/red/black raid truck
+      return { key: 'savanna', filter: 'contrast(1.06) saturate(1.1)', alpha: 1.0 }
+    case 17: // Mirage buggy — orange/black
+      return { key: 'mirage', filter: 'contrast(1.06) saturate(1.1)', alpha: 1.0 }
+    case 18: // Hunter BRX — royal blue/lime
+      return { key: 'hunter', filter: 'contrast(1.06) saturate(1.1)', alpha: 1.0 }
+    case 19: // Sandrider — sand/bronze/orange/teal
+      return { key: 'sandrider', filter: 'contrast(1.05) saturate(1.05)', alpha: 1.0 }
+    case 20: // Falcon — teal/white/graphite
+      return { key: 'falcon', filter: 'contrast(1.06) saturate(1.1)', alpha: 1.0 }
     default: // Prototype — Cyber Dragon Hyper-Neon Wrap
       return { key: 'puma', filter: 'hue-rotate(20deg) saturate(1.35) contrast(1.12)', alpha: 0.92 }
   }

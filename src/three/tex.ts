@@ -1066,12 +1066,12 @@ export function labelTex(lines: string[], bg = '#f2f0e8', fg = '#c0141c') {
   return toTex(c)
 }
 
-export function groundTex(kind: 'gravel' | 'asphalt' | 'forest' | 'concrete' | 'studio', repeat = 14) {
+export function groundTex(kind: 'gravel' | 'asphalt' | 'forest' | 'concrete' | 'studio' | 'sand', repeat = 14) {
   return memo('ground' + kind + repeat, () => {
     const s = 1024
     const c = canvas(s, s)
     const ctx = c.getContext('2d')!
-    const base = { gravel: [128, 112, 92], asphalt: [58, 59, 62], forest: [70, 58, 40], concrete: [118, 119, 120], studio: [190, 192, 195] }[kind]
+    const base = { gravel: [128, 112, 92], asphalt: [58, 59, 62], forest: [70, 58, 40], concrete: [118, 119, 120], studio: [190, 192, 195], sand: [206, 160, 104] }[kind]
     ctx.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`
     ctx.fillRect(0, 0, s, s)
     const f = noiseField(256, 8, 5)
@@ -1079,7 +1079,7 @@ export function groundTex(kind: 'gravel' | 'asphalt' | 'forest' | 'concrete' | '
     for (let y = 0; y < s; y++)
       for (let x = 0; x < s; x++) {
         const n = f[(y >> 2) * 256 + (x >> 2)] - 0.5
-        const sp = (rnd() - 0.5) * (kind === 'gravel' ? 60 : kind === 'studio' ? 4 : 26)
+        const sp = (rnd() - 0.5) * (kind === 'gravel' ? 60 : kind === 'studio' ? 4 : kind === 'sand' ? 14 : 26)
         const k = (y * s + x) * 4
         const m = kind === 'studio' ? 40 : 90
         img.data[k] = base[0] + n * m + sp
@@ -1094,6 +1094,22 @@ export function groundTex(kind: 'gravel' | 'asphalt' | 'forest' | 'concrete' | '
         ctx.beginPath()
         ctx.ellipse(rnd() * s, rnd() * s, 1 + rnd() * 3.5, 1 + rnd() * 2.5, rnd() * 3, 0, 7)
         ctx.fill()
+      }
+    }
+    if (kind === 'sand') {
+      // wind ripples
+      for (let i = 0; i < 90; i++) {
+        const y0 = rnd() * s
+        const amp = 3 + rnd() * 7
+        const ph = rnd() * 6
+        ctx.strokeStyle = rnd() > 0.5 ? 'rgba(255,226,170,0.16)' : 'rgba(110,70,34,0.15)'
+        ctx.lineWidth = 1 + rnd() * 2.2
+        ctx.beginPath()
+        for (let x = 0; x <= s; x += 16) {
+          const y = y0 + Math.sin(x * 0.012 + ph) * amp
+          x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+        }
+        ctx.stroke()
       }
     }
     return toTex(c, { repeat: [repeat, repeat], aniso: 16 })

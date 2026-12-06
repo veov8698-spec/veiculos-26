@@ -60,6 +60,8 @@ export interface AxleSpec {
   front: boolean
   drive: boolean
   strutTopY: number
+  /** desert Baja/Dakar long-travel dual external-bypass shocks & boxed rear trailing arms */
+  desert?: boolean
 }
 
 export function buildAxle(a: AxleSpec, M: Mats): THREE.Group {
@@ -164,6 +166,38 @@ export function buildAxle(a: AxleSpec, M: Mats): THREE.Group {
     sg.add(resCap)
     sg.add(mesh(bentTube([[bot.x - 0.01, bot.y + 0.18, bot.z], [resA.x, resA.y + 0.02, resA.z]], 0.006, 0.03, 8), M.stainless, 'Damper_Hose'))
 
+    // Long-travel Baja/Dakar secondary external-bypass shock tube + rear boxed Trophy trailing arm!
+    if (a.desert) {
+      const bpBot = bot.clone().add(new THREE.Vector3(0.085, 0.01, s * 0.01))
+      const bpTop = top.clone().add(new THREE.Vector3(0.075, -0.02, s * 0.01))
+      const bpDir = bpTop.clone().sub(bpBot).normalize()
+      const bpLen = bpTop.distanceTo(bpBot)
+      const bpBody = cylBetween(bpBot.clone().addScaledVector(bpDir, bpLen * 0.34), bpTop, 0.032, M.caliper, 16)
+      bpBody.name = 'Desert_BypassShock_Body'
+      const bpShaft = cylBetween(bpBot, bpBot.clone().addScaledVector(bpDir, bpLen * 0.38), 0.013, M.damperRod, 12)
+      bpShaft.name = 'Desert_BypassShock_Shaft'
+      sg.add(bpBody, bpShaft)
+      // External stepped bypass tubes hugging the anodized body
+      for (const off of [-0.032, 0.032]) {
+        const p0 = bpBot.clone().addScaledVector(bpDir, bpLen * 0.42).add(new THREE.Vector3(off, 0, s * 0.02))
+        const p1 = bpBot.clone().addScaledVector(bpDir, bpLen * 0.88).add(new THREE.Vector3(off, 0, s * 0.02))
+        sg.add(cylBetween(p0, p1, 0.0085, M.stainless, 8))
+      }
+      if (!a.front) {
+        // Iconic boxed Trophy Truck / Dakar long-travel rear trailing arm sweeping forward to chassis pivot!
+        const armPivot = new THREE.Vector3(x + 1.02, R - 0.055, s * 0.44)
+        const armHub = new THREE.Vector3(x - 0.03, R - 0.095, s * (t - 0.145))
+        const armMain = barBetween(armPivot, armHub, 0.088, 0.055, M.steelPainted)
+        armMain.name = 'Desert_TrailingArm'
+        const armTopRib = cylBetween(armPivot.clone().add(new THREE.Vector3(0, 0.04, 0)), armHub.clone().add(new THREE.Vector3(0, 0.045, 0)), 0.018, M.aluminiumDark, 10)
+        const armSkid = barBetween(armPivot.clone().add(new THREE.Vector3(0, -0.042, 0)), armHub.clone().add(new THREE.Vector3(0, -0.042, 0)), 0.06, 0.012, M.armorPlate)
+        const pivotBush = mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.085, 16), M.aluminium, 'TrailingArm_Pivot')
+        pivotBush.rotation.x = Math.PI / 2
+        pivotBush.position.copy(armPivot)
+        sg.add(armMain, armTopRib, armSkid, pivotBush)
+      }
+    }
+
     // Tie rod / toe link
     const tr = new THREE.Vector3(x - 0.14, R + 0.02, s * 0.2)
     sg.add(cylBetween(new THREE.Vector3(x - 0.13, R + 0.02, s * (t - 0.12)), tr, 0.0095, M.stainless, 10))
@@ -248,6 +282,13 @@ export function buildAxle(a: AxleSpec, M: Mats): THREE.Group {
     }
     diff.position.set(x, R - 0.045, 0)
     g.add(diff)
+    // Heavy Trophy Truck / Dakar brushed-aluminum differential bash guard
+    if (a.desert) {
+      const guard = mesh(new THREE.BoxGeometry(0.28, 0.016, 0.34), M.armorPlate, 'Diff_BashGuard')
+      guard.position.set(x + (a.front ? 0.03 : -0.02), R - 0.155, 0)
+      guard.rotation.z = a.front ? 0.18 : -0.14
+      g.add(guard)
+    }
   }
   return g
 }

@@ -13,13 +13,15 @@ import type { CarSpec } from './specs'
 import { canvas, groundTex } from './tex'
 import type { TireFlexUniforms } from './wheel'
 
-export type EnvId = 'studio' | 'overcast' | 'sun' | 'forest' | 'garage' | 'rain'
+export type EnvId = 'studio' | 'white' | 'desert' | 'overcast' | 'sun' | 'forest' | 'garage' | 'rain'
 export type ViewId =
   | 'front' | 'rear' | 'left' | 'right' | 'top' | 'bottom' | 'front34' | 'rear34'
   | 'interior' | 'interiorTop' | 'headlight' | 'glass' | 'wheel' | 'exhaust' | 'material'
 
 export const ENVS: { id: EnvId; label: string }[] = [
   { id: 'studio', label: 'Estúdio' },
+  { id: 'white', label: 'Fundo branco' },
+  { id: 'desert', label: 'Deserto' },
   { id: 'overcast', label: 'Céu nublado' },
   { id: 'sun', label: 'Sol suave' },
   { id: 'forest', label: 'Floresta' },
@@ -33,7 +35,7 @@ interface EnvDef {
   exposure: number
   key: { color: number; i: number; pos: [number, number, number] }
   hemi: [number, number, number]
-  ground: 'studio' | 'gravel' | 'forest' | 'concrete' | 'asphalt'
+  ground: 'studio' | 'gravel' | 'forest' | 'concrete' | 'asphalt' | 'sand'
   groundColor: number
   groundRough: number
   envInt: number
@@ -41,6 +43,8 @@ interface EnvDef {
 
 const DEFS: Record<EnvId, EnvDef> = {
   studio: { bg: 0x161922, fog: [18, 44], exposure: 0.96, key: { color: 0xfffaf2, i: 2.35, pos: [5.2, 8.8, 4.6] }, hemi: [0xd8e4ff, 0x181b22, 0.3], ground: 'studio', groundColor: 0x222732, groundRough: 0.32, envInt: 1.0 },
+  white: { bg: 0xf3f4f6, fog: null, exposure: 0.98, key: { color: 0xffffff, i: 2.4, pos: [5.2, 8.8, 4.6] }, hemi: [0xffffff, 0xcfd2d8, 0.42], ground: 'studio', groundColor: 0xe6e8ec, groundRough: 0.5, envInt: 1.0 },
+  desert: { bg: 0xe9c79a, fog: [26, 90], exposure: 0.96, key: { color: 0xffe6bf, i: 3.3, pos: [-7, 7, 6] }, hemi: [0xcfe0f5, 0x9c6b3c, 0.36], ground: 'sand', groundColor: 0xffffff, groundRough: 0.98, envInt: 1.0 },
   overcast: { bg: 0x8e99a6, fog: [14, 42], exposure: 0.92, key: { color: 0xe4ecf5, i: 1.3, pos: [3.5, 10, 2.5] }, hemi: [0xe8eef5, 0x3b3e42, 0.36], ground: 'asphalt', groundColor: 0xd0d4da, groundRough: 0.72, envInt: 1.0 },
   sun: { bg: 0x8eb8e5, fog: [18, 60], exposure: 0.95, key: { color: 0xfff0d4, i: 3.2, pos: [-6, 7.5, 5] }, hemi: [0xbfdcff, 0x5c4f3b, 0.32], ground: 'gravel', groundColor: 0xffffff, groundRough: 0.92, envInt: 1.0 },
   forest: { bg: 0x526b49, fog: [8, 32], exposure: 0.94, key: { color: 0xe8f4cc, i: 2.0, pos: [-4, 8, 3] }, hemi: [0x9fc088, 0x261e16, 0.4], ground: 'forest', groundColor: 0xffffff, groundRough: 0.95, envInt: 1.02 },
@@ -65,7 +69,17 @@ function envScene(id: EnvId): THREE.Scene {
     m.lookAt(0, 0, 0)
     sc.add(m)
   }
-  if (id === 'studio') {
+  if (id === 'white') {
+    mk([0.92, 0.93, 0.95], [0.98, 0.98, 0.99], [0.8, 0.8, 0.82])
+    panel(34, 4.2, 5.0, [0, 26, 0], [1, 1, 1])
+    panel(30, 2.2, 3.4, [0, 5.2, 26], [1, 1, 1])
+    panel(30, 2.2, 3.4, [0, 5.2, -26], [1, 1, 1])
+  } else if (id === 'desert') {
+    mk([0.38, 0.6, 0.92], [0.98, 0.84, 0.64], [0.55, 0.38, 0.22])
+    const sun = new THREE.Mesh(new THREE.SphereGeometry(3.4, 16, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(190, 160, 110) }))
+    sun.position.set(-26, 26, 22)
+    sc.add(sun)
+  } else if (id === 'studio') {
     // Controlled dark-room showroom cyclorama + crisp non-clipping softbox ribbons (razor-sharp reflections, zero glare wash!)
     mk([0.05, 0.06, 0.085], [0.14, 0.16, 0.21], [0.03, 0.035, 0.045])
     panel(34, 4.2, 6.8, [0, 26, 0], [0.98, 0.99, 1.0])
@@ -370,7 +384,7 @@ export class Viewer {
     this.hemi.groundColor.setHex(d.hemi[1])
     this.hemi.intensity = d.hemi[2]
     const fm = this.floor.material as THREE.MeshStandardMaterial
-    fm.map = d.ground === 'studio' ? null : groundTex(d.ground, 16)
+    fm.map = d.ground === 'studio' ? null : groundTex(d.ground, d.ground === 'sand' ? 28 : 16)
     fm.color.setHex(d.groundColor)
     fm.roughness = d.groundRough
     fm.metalness = d.ground === 'studio' ? 0.0 : 0.0
@@ -703,6 +717,17 @@ export class Viewer {
           this.studioLightLevel = Math.max(0, this.studioLightLevel - dt * 4.5)
           this.car.setEngineLights(this.studioLightLevel, false)
         }
+        // Studio Mode live desert breeze + engine rev micro-vibration on flexible safety whip & cloth flag
+        this.car.updateWhip?.(dt, {
+          vx: this.spinWheels ? 16 : 0,
+          vz: 0,
+          ax: this.studioRevTimer > 0.45 ? 4.5 : 0,
+          ay: 0,
+          heaveVel: 0,
+          rpm: this.engineOn ? this.studioRpm : 0,
+          engineOn: this.engineOn,
+          time: performance.now() * 0.001,
+        })
       }
     }
     if (this.rainOn) {

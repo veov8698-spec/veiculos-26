@@ -855,6 +855,18 @@ export class DriveController {
     car.setEngineLights(this.lightRamp * xenonFlash, braking || (brakeIn > 0 && this.vxLocal > 0.2))
     car.reverseMat.emissiveIntensity = reversing ? 5.8 : 0.25
 
+    // Dynamic flexible desert safety whip & fluttering ripstop cloth flag physics!
+    car.updateWhip?.(dt, {
+      vx: this.vxLocal,
+      vz: this.vzLocal,
+      ax: this.axS,
+      ay: this.ayS,
+      heaveVel: this.heaveVel,
+      rpm: this.rpm,
+      engineOn: true,
+      time: this.clock,
+    })
+
     // ------------------------------------------------------------------ rpm, gearbox display, boost, WRC Anti-Lag ('Estralo') & Nitro Afterburner
     const absSpd = Math.abs(this.vxLocal)
     this.gear = reversing || this.vxLocal < -0.3 ? -1 : absSpd < 0.3 && throttle === 0 && !boostKey ? 0 : g

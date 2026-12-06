@@ -6,7 +6,8 @@ export type WingKind = 'gt' | 'twin' | 'roof' | 'duck' | 'lip' | 'none'
 export type WingMount = 'integrated' | 'swanNeck' | 'carcass'
 export type WindowArmor = 'none' | 'rearQuarterMesh' | 'fullRallyGrille'
 export type ExhaustKind = 'centerDual' | 'wideDual' | 'quad' | 'centerOval' | 'classicTwin'
-export type AeroStyle = 'rally1' | 'shark' | 'groupA'
+export type AeroStyle = 'rally1' | 'shark' | 'groupA' | 'raid'
+export type DesertShape = 'trophyTruck' | 'dakarT1'
 
 export interface CarSpec {
   id: string
@@ -45,6 +46,8 @@ export interface CarSpec {
   tire: { R: number; w: number; rim: number; kind: TireKind; style: 'multi' | 'mesh' | 'split' | 'aero'; spokes: number; band: string; size: string; disc: number; rimColor: number; caliper: number; spring: number }
   // features
   aeroStyle: AeroStyle
+  /** optional Baja Trophy Truck / Dakar T1+ raid jeep silhouette (used exclusively by the 5 desert raid vehicles) */
+  desertShape?: DesertShape
   head: HeadKind
   tailKind: TailKind
   wing: WingKind
@@ -372,6 +375,134 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     livery: L({ base: '#060a09', dark: '#020504', a1: '#22e08a', a2: '#b6ff3d', a3: '#ffffff', pattern: 13, number: '21', name: 'TOXIC MAMBA', silhouette: 'shark', silhouetteColor: '#22e08a', sponsors: ['MAMBA TARMAC', 'KAIRO P-ZERO', 'TOXIN FUEL'], chromeStyle: 'accent' }),
     seatAccent: 0x0a2418, harnessRed: false,
   },
+
+  // ===================================================== DAKAR / DESERT RAID (15–21)
+  {
+    ...base,
+    id: 'lion',
+    name: 'Rally Lion DKR',
+    tag: 'Dakar T1+ buggy · Edição Lion DKR (branco & preto)',
+    desc: 'Buggy Dakar de motor traseiro: nariz curto, faróis estreitos, arcos de roda gigantes expostos, tomada de ar no teto, suspensão de duplo A de longo curso e rodas beadlock sobre pneus 37".',
+    wb: 2.95, ovF: 0.66, ovR: 0.78,
+    hwF: 1.06, hwR: 1.07, hwMid: 0.88, hwNose: 0.8, hwTail: 0.84,
+    y0: 0.37, y0F: 0.42, y0R: 0.44,
+    hoodNose: 0.86, hoodLead: 0.92, hoodMid: 0.99, beltF: 1.1, beltR: 1.12, tailTop: 1.1,
+    xa: 0.5, xb: -0.05, xc: -0.95, xd: -1.5, yr: 1.52, wtF: 0.56, wtR: 0.53, doors: 2, bPillar: null,
+    tire: { R: 0.405, w: 0.31, rim: 0.225, kind: 'gravel', style: 'multi', spokes: 12, band: '#d4111f', size: '37x12.5 R17', disc: 0.17, rimColor: 0x141518, caliper: 0xd4111f, spring: 0xd4111f },
+    aeroStyle: 'raid', head: 'slim', wing: 'none', hoodVents: 'center', intakes: 'big', roofScoop: true, splitter: 'big', skirts: 'tube', diffuser: true, exhaustKind: 'centerOval', tipZ: 0.0, dual: true,
+    engineMid: true, openRear: true, mudFlaps: false, windowArmor: 'rearQuarterMesh',
+    plate: 'LION 08', dirt: 0.55, flareLip: 0.04,
+    livery: L({ base: '#f1f2f4', dark: '#0b0c0e', a1: '#d4111f', a2: '#ffc400', a3: '#0b0c0e', pattern: 14, number: '208', name: 'LION DKR', silhouette: 'bull', silhouetteColor: '#d4111f', sponsors: ['RAGING BULL', 'TOTEM ENERGIES', 'LION RACING'], chromeStyle: 'none' }),
+    seatAccent: 0x1a1b1f, harnessRed: true,
+  },
+  {
+    ...base,
+    id: 'volt',
+    name: 'Rally Volt RS-Q',
+    tag: 'Dakar híbrido elétrico · Edição Volt (grafite & vermelho)',
+    desc: 'Protótipo eletrificado com capô de carbono, nariz largo em V, entrada de ar vermelha sobre o teto, motor central silencioso e rodas vermelhas beadlock.',
+    wb: 3.0, ovF: 0.72, ovR: 0.74,
+    hwF: 1.08, hwR: 1.08, hwMid: 0.9, hwNose: 0.86, hwTail: 0.84,
+    y0: 0.36, y0F: 0.4, y0R: 0.43,
+    hoodNose: 0.84, hoodLead: 0.9, hoodMid: 0.98, beltF: 1.1, beltR: 1.1, tailTop: 1.08,
+    xa: 0.5, xb: -0.02, xc: -0.9, xd: -1.45, yr: 1.5, wtF: 0.57, wtR: 0.52, doors: 2, bPillar: null,
+    tire: { R: 0.405, w: 0.315, rim: 0.23, kind: 'gravel', style: 'multi', spokes: 10, band: '#e5142a', size: '37x12.5 R17', disc: 0.18, rimColor: 0xd4172a, caliper: 0xe5142a, spring: 0x8b3cf0 },
+    aeroStyle: 'raid', head: 'slim', wing: 'none', hoodVents: 'nostril', intakes: 'big', roofScoop: true, splitter: 'big', skirts: 'tube', diffuser: true, exhaustKind: 'centerOval', tipZ: 0.0, dual: true,
+    engineMid: true, openRear: true, windowArmor: 'fullRallyGrille',
+    plate: 'VLT 04', dirt: 0.45, flareLip: 0.04,
+    livery: L({ base: '#1b1d22', dark: '#08090b', a1: '#e5142a', a2: '#9aa0aa', a3: '#ffffff', pattern: 15, number: '204', name: 'VOLT RS-Q', silhouette: 'eagle', silhouetteColor: '#e5142a', sponsors: ['VOLT SPORT', 'ARAMBIA OIL', 'KAIRO WRC'], chromeStyle: 'none' }),
+    seatAccent: 0x3a0a10, harnessRed: true,
+  },
+  {
+    ...base,
+    id: 'savanna',
+    name: 'Rally Savanna GR',
+    tag: 'Baja Trophy Truck T1+ · Edição Savanna (branco, vermelho & preto)',
+    desc: 'Trophy Truck de deserto com cabine simples elevada, caçamba tubular aberta com estepe 38" inclinado, barbatana de número, para-choque prerunner com peito de aço e suspensão de longo curso com braços arrastados.',
+    wb: 3.12, ovF: 0.72, ovR: 1.04,
+    hwF: 1.13, hwR: 1.14, hwMid: 0.94, hwNose: 0.9, hwTail: 0.95,
+    y0: 0.48, y0F: 0.6, y0R: 0.64,
+    hoodNose: 1.04, hoodLead: 1.12, hoodMid: 1.2, beltF: 1.25, beltR: 1.18, tailTop: 1.15,
+    xa: 0.78, xb: 0.3, xc: -0.62, xd: -0.78, yr: 1.84, wtF: 0.6, wtR: 0.56, doors: 2, bPillar: null,
+    tire: { R: 0.455, w: 0.34, rim: 0.225, kind: 'mud', style: 'multi', spokes: 12, band: '#e11d2e', size: '38x13.5 R17', disc: 0.175, rimColor: 0x16171a, caliper: 0xe11d2e, spring: 0xe11d2e },
+    aeroStyle: 'raid', desertShape: 'trophyTruck', head: 'quad', wing: 'none', hoodVents: 'louvers', intakes: 'big', roofLights: true, roofRack: false, snorkel: true, mudFlaps: false, splitter: 'lip', skirts: 'tube', spotlights: 2, diffuser: false, exhaustKind: 'classicTwin', tipZ: 0.48, dual: true,
+    openRear: true, windowArmor: 'rearQuarterMesh',
+    plate: 'SVN 11', dirt: 0.65, flareLip: 0.048, wheelLettering: true,
+    livery: L({ base: '#f4f4f2', dark: '#0d0e10', a1: '#e11d2e', a2: '#141518', a3: '#ffffff', pattern: 16, number: '300', name: 'SAVANNA GR', silhouette: 'lion', silhouetteColor: '#e11d2e', sponsors: ['SAVANNA RAID', 'GAZELLA MOTORS', 'APEXTECH'], chromeStyle: 'none' }),
+    seatAccent: 0x240a0c, harnessRed: true,
+  },
+  {
+    ...base,
+    id: 'mirage',
+    name: 'Rally Mirage Buggy',
+    tag: 'Dakar T1+ Raid Jeep · Edição Mirage (laranja & preto)',
+    desc: 'Jipe-buggy Dakar T1+ de alta altura livre, balanços curtos, estepes expostos nos side-pods laterais, colunas traseiras voadoras, entrada de teto, bandeira de dunas e pneus 37" beadlock.',
+    wb: 2.98, ovF: 0.58, ovR: 0.78,
+    hwF: 1.12, hwR: 1.13, hwMid: 0.9, hwNose: 0.84, hwTail: 0.91,
+    y0: 0.46, y0F: 0.58, y0R: 0.64,
+    hoodNose: 0.99, hoodLead: 1.07, hoodMid: 1.15, beltF: 1.2, beltR: 1.2, tailTop: 1.2,
+    xa: 0.64, xb: 0.06, xc: -0.78, xd: -1.04, yr: 1.73, wtF: 0.54, wtR: 0.5, doors: 2, bPillar: null,
+    tire: { R: 0.445, w: 0.335, rim: 0.225, kind: 'mud', style: 'mesh', spokes: 12, band: '#ff7a00', size: '37x13.5 R17', disc: 0.17, rimColor: 0x131417, caliper: 0xff7a00, spring: 0xff7a00 },
+    aeroStyle: 'raid', desertShape: 'dakarT1', head: 'dual', wing: 'none', hoodVents: 'center', intakes: 'big', roofScoop: true, mudFlaps: false, splitter: 'lip', skirts: 'tube', diffuser: false, exhaustKind: 'wideDual', tipZ: 0.46, dual: true,
+    engineMid: true, openRear: true, windowArmor: 'rearQuarterMesh',
+    plate: 'MRG 02', dirt: 0.55, flareLip: 0.046, wheelLettering: true,
+    livery: L({ base: '#ff7414', dark: '#101114', a1: '#101114', a2: '#ffffff', a3: '#00c8ff', pattern: 17, number: '212', name: 'MIRAGE BUGGY', silhouette: 'scorpion', silhouetteColor: '#101114', sponsors: ['MIRAGE X-RAID', 'DUNE LABS', 'KAIRO WRC'], chromeStyle: 'none' }),
+    seatAccent: 0x2a1708, harnessRed: false,
+  },
+  {
+    ...base,
+    id: 'hunter',
+    name: 'Rally Hunter BRX',
+    tag: 'Dakar T1+ 4x4 Raid · Edição Hunter (azul real & lima)',
+    desc: 'Protótipo Dakar T1+ 4x4 estilo Raptor Raid com estepes laterais aparentes, arcobotantes traseiros pintados, para-choque tubular prerunner, suspensão bypass dupla e bandeira de segurança.',
+    wb: 3.02, ovF: 0.6, ovR: 0.82,
+    hwF: 1.13, hwR: 1.14, hwMid: 0.91, hwNose: 0.86, hwTail: 0.92,
+    y0: 0.47, y0F: 0.59, y0R: 0.65,
+    hoodNose: 1.0, hoodLead: 1.08, hoodMid: 1.16, beltF: 1.22, beltR: 1.22, tailTop: 1.21,
+    xa: 0.65, xb: 0.06, xc: -0.78, xd: -1.04, yr: 1.75, wtF: 0.55, wtR: 0.51, doors: 2, bPillar: null,
+    tire: { R: 0.455, w: 0.34, rim: 0.23, kind: 'mud', style: 'multi', spokes: 10, band: '#c6ff00', size: '37x13.5 R17', disc: 0.18, rimColor: 0x111317, caliper: 0xc6ff00, spring: 0xc6ff00 },
+    aeroStyle: 'raid', desertShape: 'dakarT1', head: 'quad', wing: 'none', hoodVents: 'louvers', intakes: 'big', roofScoop: true, roofLights: true, mudFlaps: false, splitter: 'lip', skirts: 'tube', spotlights: 2, diffuser: false, exhaustKind: 'wideDual', tipZ: 0.47, dual: true,
+    engineMid: true, openRear: true, windowArmor: 'fullRallyGrille',
+    plate: 'HNT 17', dirt: 0.6, flareLip: 0.048, wheelLettering: true,
+    livery: L({ base: '#0d2f94', dark: '#050d2a', a1: '#c6ff00', a2: '#ffffff', a3: '#0b1220', pattern: 18, number: '305', name: 'HUNTER BRX', silhouette: 'wolf', silhouetteColor: '#c6ff00', sponsors: ['HUNTER RAID', 'BAHARA FUEL', 'KAIRO WRC'], chromeStyle: 'none' }),
+    seatAccent: 0x0c1a38, harnessRed: false,
+  },
+  {
+    ...base,
+    id: 'sandrider',
+    name: 'Rally Sandrider',
+    tag: 'Dakar T1+ 4x4 Raid · Edição Sandrider (areia & bronze)',
+    desc: 'Jipe de dunas T1+ de bitola larga com estepes laterais nos flancos, arcos de roda super recortados, colunas traseiras vazadas com radiador exposto, snorkel e bandeira de dunas.',
+    wb: 3.0, ovF: 0.6, ovR: 0.8,
+    hwF: 1.12, hwR: 1.13, hwMid: 0.9, hwNose: 0.85, hwTail: 0.91,
+    y0: 0.46, y0F: 0.58, y0R: 0.64,
+    hoodNose: 1.0, hoodLead: 1.08, hoodMid: 1.16, beltF: 1.21, beltR: 1.21, tailTop: 1.2,
+    xa: 0.64, xb: 0.06, xc: -0.78, xd: -1.04, yr: 1.74, wtF: 0.54, wtR: 0.5, doors: 2, bPillar: null,
+    tire: { R: 0.45, w: 0.335, rim: 0.225, kind: 'mud', style: 'multi', spokes: 10, band: '#ff6a00', size: '37x13.5 R17', disc: 0.175, rimColor: 0x1b1712, caliper: 0xff6a00, spring: 0x14b8a6 },
+    aeroStyle: 'raid', desertShape: 'dakarT1', head: 'round', wing: 'none', hoodVents: 'louvers', intakes: 'big', roofScoop: true, roofLights: true, roofRack: false, snorkel: true, mudFlaps: true, splitter: 'lip', skirts: 'tube', spotlights: 4, diffuser: false, exhaustKind: 'classicTwin', tipZ: 0.46, dual: true,
+    engineMid: true, openRear: true, windowArmor: 'rearQuarterMesh',
+    plate: 'SND 19', dirt: 0.72, flareLip: 0.046, wheelLettering: true,
+    livery: L({ base: '#c8b088', dark: '#2a2118', a1: '#ff6a00', a2: '#14b8a6', a3: '#ffffff', pattern: 19, number: '233', name: 'SANDRIDER', silhouette: 'ram', silhouetteColor: '#2a2118', sponsors: ['SANDRIDER', 'DUNE & CO', 'IRONWORKS'], chromeStyle: 'none' }),
+    seatAccent: 0x2a2116, harnessRed: false,
+  },
+  {
+    ...base,
+    id: 'falcon',
+    name: 'Rally Falcon T1+',
+    tag: 'Baja Trophy Truck 4x4 · Edição Falcon (petróleo & branco)',
+    desc: 'Baja Trophy Truck bruto de chassi elevado, pneus lameiros 38" beadlock, gaiola traseira tubular com radiador duplo e estepe inclinado, para-choque prerunner e suspensão bypass de longo curso.',
+    wb: 3.14, ovF: 0.74, ovR: 1.06,
+    hwF: 1.14, hwR: 1.15, hwMid: 0.95, hwNose: 0.91, hwTail: 0.96,
+    y0: 0.5, y0F: 0.62, y0R: 0.66,
+    hoodNose: 1.06, hoodLead: 1.14, hoodMid: 1.22, beltF: 1.26, beltR: 1.2, tailTop: 1.16,
+    xa: 0.78, xb: 0.3, xc: -0.62, xd: -0.78, yr: 1.86, wtF: 0.6, wtR: 0.56, doors: 2, bPillar: null,
+    tire: { R: 0.465, w: 0.345, rim: 0.23, kind: 'mud', style: 'multi', spokes: 10, band: '#00e5ff', size: '38x13.5 R17', disc: 0.18, rimColor: 0x15171a, caliper: 0x00d4ff, spring: 0x00d4ff },
+    aeroStyle: 'raid', desertShape: 'trophyTruck', head: 'quad', wing: 'none', hoodVents: 'center', intakes: 'big', roofLights: true, roofRack: false, mudFlaps: true, splitter: 'lip', skirts: 'tube', spotlights: 2, diffuser: false, exhaustKind: 'wideDual', tipZ: 0.48, dual: true,
+    openRear: true, windowArmor: 'fullRallyGrille',
+    plate: 'FLC 21', dirt: 0.65, flareLip: 0.05, wheelLettering: true,
+    livery: L({ base: '#0b5f72', dark: '#05171c', a1: '#00e5ff', a2: '#ffffff', a3: '#1b2128', pattern: 20, number: '321', name: 'FALCON T1+', silhouette: 'eagle', silhouetteColor: '#ffffff', sponsors: ['FALCON RAID', 'PETROL ARABIA', 'KAIRO WRC'], chromeStyle: 'none' }),
+    seatAccent: 0x0a2430, harnessRed: false,
+  },
 ]
 
 /** per-car physical character + printed protective wraps on a few steering wheels */
@@ -389,6 +520,13 @@ const EXTRA: Record<string, Partial<CarSpec> & { dyn: Dynamics }> = {
   viper: { tailKind: 'lightBlade', wingMount: 'swanNeck', windowArmor: 'none', dyn: { mass: 1290, power: 590, topKmh: 238, drive: 'rwd', frontBias: 0.5, cgHeight: 0.42, grip: 1.22, rollGain: 0.026, pitchGain: 0.021, steerLock: 0.5, turbo: 0.6 } },
   thunder: { tailKind: 'arrowMatrix', wingMount: 'swanNeck', windowArmor: 'none', rearWordmark: 'T H U N D E R', dyn: { mass: 1380, power: 540, topKmh: 230, drive: 'awd', frontBias: 0.53, cgHeight: 0.46, grip: 1.24, rollGain: 0.026, pitchGain: 0.022, steerLock: 0.48, turbo: 0.55 } },
   mamba: { tailKind: 'cClamp', wingMount: 'integrated', windowArmor: 'rearQuarterMesh', rearWordmark: 'M A M B A  R S', dyn: { mass: 1210, power: 560, topKmh: 234, drive: 'awd', frontBias: 0.53, cgHeight: 0.41, grip: 1.34, rollGain: 0.02, pitchGain: 0.018, steerLock: 0.46, turbo: 0.5 } },
+  lion: { tailKind: 'verticalFang', wingMount: 'integrated', rearWordmark: 'L I O N  D K R', wear: 0.9, wheelWrap: 'LION DKR · RAID FILM', dyn: { mass: 1980, power: 340, topKmh: 185, drive: 'awd', frontBias: 0.42, cgHeight: 0.62, grip: 0.92, rollGain: 0.05, pitchGain: 0.036, steerLock: 0.56, turbo: 0.5 } },
+  volt: { tailKind: 'lightBlade', wingMount: 'integrated', rearWordmark: 'V O L T  R S', wear: 0.8, dyn: { mass: 2100, power: 680, topKmh: 180, drive: 'awd', frontBias: 0.46, cgHeight: 0.58, grip: 0.95, rollGain: 0.044, pitchGain: 0.032, steerLock: 0.54, turbo: 0.1 } },
+  savanna: { tailKind: 'cClamp', wingMount: 'carcass', rearWordmark: 'S A V A N N A', wear: 0.95, dyn: { mass: 2000, power: 400, topKmh: 175, drive: 'awd', frontBias: 0.52, cgHeight: 0.68, grip: 0.9, rollGain: 0.058, pitchGain: 0.042, steerLock: 0.56, turbo: 0.5 } },
+  mirage: { tailKind: 'arrowMatrix', wingMount: 'integrated', rearWordmark: 'M I R A G E', wear: 0.9, dyn: { mass: 1750, power: 360, topKmh: 188, drive: 'rwd', frontBias: 0.4, cgHeight: 0.56, grip: 0.9, rollGain: 0.048, pitchGain: 0.034, steerLock: 0.58, turbo: 0.45 } },
+  hunter: { tailKind: 'arrowMatrix', wingMount: 'integrated', rearWordmark: 'H U N T E R', wear: 0.9, dyn: { mass: 2000, power: 400, topKmh: 182, drive: 'awd', frontBias: 0.44, cgHeight: 0.6, grip: 0.92, rollGain: 0.05, pitchGain: 0.036, steerLock: 0.54, turbo: 0.55 } },
+  sandrider: { tailKind: 'cClamp', wingMount: 'integrated', rearWordmark: 'S A N D R I D E R', wear: 0.95, dyn: { mass: 1900, power: 380, topKmh: 178, drive: 'awd', frontBias: 0.43, cgHeight: 0.6, grip: 0.88, rollGain: 0.052, pitchGain: 0.038, steerLock: 0.56, turbo: 0.5 } },
+  falcon: { tailKind: 'verticalFang', wingMount: 'carcass', rearWordmark: 'F A L C O N', wear: 0.95, dyn: { mass: 2150, power: 450, topKmh: 172, drive: 'awd', frontBias: 0.52, cgHeight: 0.7, grip: 0.88, rollGain: 0.06, pitchGain: 0.044, steerLock: 0.56, turbo: 0.55 } },
   proto: { tailKind: 'lightBlade', wingMount: 'swanNeck', windowArmor: 'fullRallyGrille', rearWordmark: 'N E X O R A  0 0', dyn: { mass: 1060, power: 650, topKmh: 236, drive: 'awd', frontBias: 0.44, cgHeight: 0.4, grip: 1.22, rollGain: 0.02, pitchGain: 0.018, steerLock: 0.5, turbo: 0.6 } },
 }
 export const SPECS: CarSpec[] = RAW.map((sp) => ({ ...sp, ...EXTRA[sp.id] }) as CarSpec)
