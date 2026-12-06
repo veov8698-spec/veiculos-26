@@ -67,6 +67,7 @@ export default function App() {
   const [spin, setSpin] = useState(false)
   const [wheelsSpin, setWheelsSpin] = useState(false)
   const [driving, setDriving] = useState(false)
+  const [engineOn, setEngineOn] = useState(false)
   const [tel, setTel] = useState<Telemetry | null>(null)
   const [suspMm, setSuspMm] = useState(0)
   const [tab, setTab] = useState<'qc' | 'spec' | 'mat'>('qc')
@@ -77,6 +78,7 @@ export default function App() {
       onLoading: setLoading,
       onBuilt: setBuilt,
       onTelemetry: setTel,
+      onEngineChange: setEngineOn,
     })
     viewer.current = v
     ;(window as any).__viewer = v
@@ -155,6 +157,29 @@ export default function App() {
         >
           {driving ? '⏹ Sair da Pilotagem' : '🏁 Pilotar Veículo'}
         </button>
+
+        {!driving && (
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => viewer.current?.setEngineOn(!engineOn)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider border shadow transition ${
+                engineOn
+                  ? 'bg-amber-400 hover:bg-amber-300 text-black border-amber-200'
+                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border-white/20'
+              }`}
+            >
+              {engineOn ? '⚡ Motor & Faróis ON' : '🔑 Ligar Motor'}
+            </button>
+            {engineOn && (
+              <button
+                onClick={() => viewer.current?.revEngine()}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider bg-orange-600 hover:bg-orange-500 text-white border border-orange-400 shadow transition"
+              >
+                🔥 Acelerar
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="ml-auto flex items-center gap-1 overflow-x-auto">
           {ENVS.map((e) => (

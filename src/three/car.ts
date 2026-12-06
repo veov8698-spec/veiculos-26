@@ -37,6 +37,9 @@ export interface BuiltCar {
   steeringWheel: THREE.Object3D | null
   brakeMat: THREE.MeshStandardMaterial
   reverseMat: THREE.MeshStandardMaterial
+  headlightMat: THREE.MeshStandardMaterial
+  drlMat: THREE.MeshStandardMaterial
+  setEngineLights: (level: number, braking?: boolean) => void
   mats: Mats
   paint: THREE.MeshPhysicalMaterial
   shell: THREE.Material[]
@@ -266,16 +269,27 @@ export function buildCar(s: CarSpec): BuiltCar {
     // bonnet panel outline (painted flush by the shader instead of a floating tube)
     hood: { x0: s.xa + 0.14, x1: xF - 0.12, z: m.hw(xF - 0.5) * 0.74 },
     wear: s.wear ?? 0.6,
+    dentSeed: 1.45 + s.livery.pattern * 2.71,
   })
   paint.userData.uniforms.uDirt.value = s.dirt
   const M = makeMaterials(paint, { rim: T.rimColor, caliper: T.caliper, spring: T.spring, tire: T.kind })
 
-  // Dedicated dynamic brake & reverse materials so Pilotar mode can light them up dynamically!
+  // Dedicated dynamic engine-linked headlight, DRL, brake & reverse LED materials!
   const brakeMat = M.ledRed.clone()
   brakeMat.name = 'MI_LED_Brake_Dynamic'
   const reverseMat = M.ledWhite.clone()
   reverseMat.name = 'MI_LED_Reverse_Dynamic'
-  reverseMat.emissiveIntensity = 0.45 // dim when parked/cruising, bright white when reversing!
+  reverseMat.emissiveIntensity = 0.25
+  const headlightMat = M.ledWhite.clone()
+  headlightMat.name = 'MI_LED_Headlight_Dynamic'
+  headlightMat.color.setHex(0xe8f0ff)
+  headlightMat.emissive.setHex(0xf2f7ff)
+  headlightMat.emissiveIntensity = 0.06
+  const drlMat = M.ledWhite.clone()
+  drlMat.name = 'MI_LED_DRL_Dynamic'
+  drlMat.color.setHex(0xedf4ff)
+  drlMat.emissive.setHex(0xe6f2ff)
+  drlMat.emissiveIntensity = 0.12
   M.ledRed = brakeMat
 
   const { cav, well, hole } = darkMats(M)
@@ -2169,11 +2183,100 @@ export function buildCar(s: CarSpec): BuiltCar {
     ),
   )
 
-  // Assign dynamic reverseMat to all LED_Reverse meshes
+  // Assign dynamic reverseMat, headlightMat, and drlMat + attach real SpotLights & subtle volumetric headlight beam cones!
+  const headSpots: THREE.SpotLight[] = []
+  const beamUniforms: { uLevel: { value: number } }[] = []
+  const beamMeshes: THREE.Mesh[] = []
   root.traverse((o) => {
     const mm = o as THREE.Mesh
-    if (mm.isMesh && mm.name === 'LED_Reverse') mm.material = reverseMat
+    if (!mm.isMesh) return
+    if (mm.name === 'LED_Reverse') mm.material = reverseMat
+    else if (mm.name === 'Projector_Emitter' || mm.name === 'Lamp_Bulb') mm.material = headlightMat
+    else if (mm.name.startsWith('LED_DRL') || mm.name === 'LED_ProjectorContour' || mm.name === 'LED_SignatureCore') {
+      mm.material = mm.name === 'LED_SignatureCore' ? brakeMat : drlMat
+    }
   })
+
+  // Dual Xenon/LED Forward SpotLights + Subtle Edge-Faded Volumetric Light Beams (turn ON automatically when engine starts!)
+  for (const sd of [-1, 1]) {
+    const fxSpot = m.frontSurfX(hlY, sd * hlZ) + 0.04
+    const spot = new THREE.SpotLight(0xf0f6ff, 0, 44, 0.5, 0.72, 1.45)
+    spot.name = sd > 0 ? 'Headlight_Spot_R' : 'Headlight_Spot_L'
+    spot.position.set(fxSpot, hlY, sd * hlZ)
+    spot.castShadow = false
+    const tgt = new THREE.Object3D()
+    tgt.position.set(fxSpot + 16, Math.max(0.05, hlY - 0.55), sd * (hlZ * 1.15))
+    root.add(tgt)
+    spot.target = tgt
+    root.add(spot)
+    headSpots.push(spot)
+
+    // Subtle soft Fresnel-faded volumetric light shaft projecting forward from the lens (no harsh solid cone!)
+    const beamLen = 4.2
+    const beamGeo = new THREE.CylinderGeometry(0.62, 0.065, beamLen, 24, 1, true)
+    beamGeo.rotateZ(-Math.PI / 2) // small base at x = -beamLen/2 -> translate so small base is at x = 0, widens to +x!
+    beamGeo.translate(beamLen / 2, 0, 0)
+    const uLevel = { value: 0 }
+    const beamMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
+      uniforms: { uLevel },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNrm;
+        varying vec3 vView;
+        void main() {
+          vUv = uv;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vNrm = normalize(normalMatrix * normal);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform float uLevel;
+        varying vec2 vUv;
+        varying vec3 vNrm;
+        varying vec3 vView;
+        void main() {
+          if (uLevel <= 0.01) discard;
+          float along = vUv.y; // 0 at lens -> 1 at 4.2m
+          float edge = pow(abs(dot(normalize(vNrm), normalize(vView))), 1.7);
+          float fade = smoothstep(0.0, 0.07, along) * pow(1.0 - along, 2.2);
+          float alpha = edge * fade * 0.14 * uLevel;
+          gl_FragColor = vec4(vec3(0.84, 0.92, 1.0) * alpha * 1.5, alpha);
+        }
+      `,
+    })
+    beamMat.name = 'MI_Headlight_VolumetricBeam'
+    const beamMesh = new THREE.Mesh(beamGeo, beamMat)
+    beamMesh.name = sd > 0 ? 'Headlight_Beam_R' : 'Headlight_Beam_L'
+    beamMesh.position.set(fxSpot, hlY, sd * hlZ)
+    beamMesh.rotation.z = -0.055 // slight downward road aim
+    beamMesh.castShadow = false
+    beamMesh.receiveShadow = false
+    beamMesh.visible = false
+    beamMesh.renderOrder = 5
+    root.add(beamMesh)
+    beamUniforms.push({ uLevel })
+    beamMeshes.push(beamMesh)
+  }
+
+  const setEngineLights = (level: number, braking = false) => {
+    const k = THREE.MathUtils.clamp(level, 0, 1.4)
+    const on = k > 0.02
+    headlightMat.emissiveIntensity = on ? 0.2 + 5.6 * k : 0.04
+    drlMat.emissiveIntensity = on ? 0.25 + 3.4 * k : 0.08
+    brakeMat.emissiveIntensity = braking ? 8.5 : on ? 2.4 * Math.min(1, k) : 0.12
+    for (const sp of headSpots) sp.intensity = on ? 16.0 * k : 0
+    for (let i = 0; i < beamMeshes.length; i++) {
+      beamMeshes[i].visible = on
+      beamUniforms[i].uLevel.value = k
+    }
+  }
+  setEngineLights(0, false)
 
   if (s.openRear) {
     for (let i = 0; i < 6; i++) {
@@ -2220,6 +2323,9 @@ export function buildCar(s: CarSpec): BuiltCar {
     lv.sideL.dispose()
     lv.top.dispose()
     lv.front.dispose()
+    lv.chromeSide?.dispose()
+    lv.chromeSideL?.dispose()
+    lv.chromeTop?.dispose()
   }
   const exAnchorZ = s.exhaustKind === 'centerDual' || s.exhaustKind === 'centerOval' ? 0 : s.tipZ
   const anchors: BuiltCar['anchors'] = {
@@ -2241,6 +2347,9 @@ export function buildCar(s: CarSpec): BuiltCar {
     steeringWheel,
     brakeMat,
     reverseMat,
+    headlightMat,
+    drlMat,
+    setEngineLights,
     mats: M,
     paint,
     shell,

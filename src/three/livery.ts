@@ -22,6 +22,8 @@ export interface Livery {
   name: string
   silhouette?: SilhouetteId
   silhouetteColor?: string
+  /** Mirror-chrome metallic vinyl accents on selected liveries (keylines, speed-hashes, door wordmark, hood stripes!) */
+  chromeStyle?: 'none' | 'silver' | 'gold' | 'accent'
 }
 
 export interface LiveryCtx {
@@ -166,6 +168,17 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
   const artCfg = getArtConfig(l.pattern)
   const artImg = wrapImgs[artCfg.key]
 
+  const chromeStyle = l.chromeStyle ?? 'none'
+  const hasChrome = chromeStyle !== 'none'
+  const chromeCol =
+    chromeStyle === 'gold'
+      ? '#ffd86b'
+      : chromeStyle === 'silver'
+        ? '#f0f4fa'
+        : l.a1 === '#101215'
+          ? '#f0f4fa'
+          : l.a1
+
   const renderSide = (leftSide: boolean) => {
     const W = 4096,
       HP = 2048
@@ -177,12 +190,32 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     g.fillStyle = l.base
     g.fillRect(0, 0, W, HP)
 
-    const poly = (pts: [number, number][], col: string) => {
+    // Matching high-res mirror-chrome foil mask canvas (white = mirror chrome, black = clearcoat paint)
+    const CW = 1024,
+      CH = 512
+    const cCanvas = hasChrome ? canvas(CW, CH) : null
+    const cg = cCanvas ? cCanvas.getContext('2d')! : null
+    const cScaleX = CW / W
+    const cScaleY = CH / HP
+    if (cg) {
+      cg.fillStyle = '#000000'
+      cg.fillRect(0, 0, CW, CH)
+      cg.scale(cScaleX, cScaleY)
+    }
+
+    const poly = (pts: [number, number][], col: string, chrome = false) => {
       g.fillStyle = col
       g.beginPath()
       pts.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y)) : g.moveTo(px(x), py(y))))
       g.closePath()
       g.fill()
+      if (chrome && cg) {
+        cg.fillStyle = '#ffffff'
+        cg.beginPath()
+        pts.forEach(([x, y], i) => (i ? cg.lineTo(px(x), py(y)) : cg.moveTo(px(x), py(y))))
+        cg.closePath()
+        cg.fill()
+      }
     }
 
     const txt = (s: string, x: number, y: number, size: number, col: string, ital = true, stroke?: string) => {
@@ -237,7 +270,7 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     const doorSpan = Math.max(0.62, doorMaxX - doorMinX)
     const doorMidX = (doorMinX + doorMaxX) * 0.5
 
-    /** Draws a curved aerodynamic ribbon/wedge with directional gradient & optional crisp motorsport double-keyline! */
+    /** Draws a curved aerodynamic ribbon/wedge with directional gradient & optional crisp motorsport chrome double-keyline! */
     const drawSwoosh = (
       topCurve: [number, number, number, number, number, number, number, number], // x0,y0, cx1,cy1, cx2,cy2, x1,y1
       botCurve: [number, number, number, number, number, number, number, number],
@@ -245,6 +278,7 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       colEnd: string,
       keylineCol?: string,
       alpha = 0.92,
+      chromeBody = false,
     ) => {
       g.save()
       g.globalAlpha = alpha
@@ -259,18 +293,42 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       g.bezierCurveTo(px(botCurve[4]), py(botCurve[5]), px(botCurve[2]), py(botCurve[3]), px(botCurve[0]), py(botCurve[1]))
       g.closePath()
       g.fill()
+      if (chromeBody && cg) {
+        cg.save()
+        const cGrd = cg.createLinearGradient(px(topCurve[0]), py(topCurve[1]), px(topCurve[6]), py(topCurve[7]))
+        cGrd.addColorStop(0, '#000000')
+        cGrd.addColorStop(0.28, '#ffffff')
+        cGrd.addColorStop(1, '#ffffff')
+        cg.fillStyle = cGrd
+        cg.beginPath()
+        cg.moveTo(px(topCurve[0]), py(topCurve[1]))
+        cg.bezierCurveTo(px(topCurve[2]), py(topCurve[3]), px(topCurve[4]), py(topCurve[5]), px(topCurve[6]), py(topCurve[7]))
+        cg.lineTo(px(botCurve[6]), py(botCurve[7]))
+        cg.bezierCurveTo(px(botCurve[4]), py(botCurve[5]), px(botCurve[2]), py(botCurve[3]), px(botCurve[0]), py(botCurve[1]))
+        cg.closePath()
+        cg.fill()
+        cg.restore()
+      }
       if (keylineCol) {
-        g.strokeStyle = keylineCol
-        g.lineWidth = 0.0085 * ppm
+        g.strokeStyle = hasChrome ? chromeCol : keylineCol
+        g.lineWidth = (hasChrome ? 0.012 : 0.0085) * ppm
         g.beginPath()
         g.moveTo(px(topCurve[0]), py(topCurve[1]))
         g.bezierCurveTo(px(topCurve[2]), py(topCurve[3]), px(topCurve[4]), py(topCurve[5]), px(topCurve[6]), py(topCurve[7]))
         g.stroke()
+        if (cg) {
+          cg.strokeStyle = '#ffffff'
+          cg.lineWidth = 0.014 * ppm
+          cg.beginPath()
+          cg.moveTo(px(topCurve[0]), py(topCurve[1]))
+          cg.bezierCurveTo(px(topCurve[2]), py(topCurve[3]), px(topCurve[4]), py(topCurve[5]), px(topCurve[6]), py(topCurve[7]))
+          cg.stroke()
+        }
       }
       g.restore()
     }
 
-    /** Subtle tapered motorsport speed-hash array (graduated width & opacity, looks factory-printed!) */
+    /** Subtle tapered motorsport speed-hash array (mirror-chrome foil on chrome liveries!) */
     const drawSpeedHashes = (xStart: number, yStart: number, dxStep: number, dyStep: number, hLen: number, tiltX: number, count: number, col: string) => {
       g.save()
       for (let i = 0; i < count; i++) {
@@ -286,7 +344,8 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
             [x0h + wStrip + tiltX, y0h + hLen],
             [x0h + tiltX, y0h + hLen],
           ],
-          col,
+          hasChrome ? chromeCol : col,
+          hasChrome,
         )
       }
       g.restore()
@@ -302,9 +361,8 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       g.fillRect(px(r - 0.05), py(0.32), px(f + 0.05) - px(r - 0.05), py(0.0) - py(0.32))
     }
 
-    // 2a) Refined Body-Contouring S-Swoosh Flank Accents (4 distinct factory WRC styles blending seamlessly with the AI wrap!)
+    // 2a) Refined Body-Contouring S-Swoosh Flank Accents (4 distinct factory WRC styles + mirror-chrome foil panels!)
     if (styleIdx === 0) {
-      // Sweeping dark-carbon shoulder shadow + curved tapered accent spear rising into C-pillar
       drawSwoosh(
         [f - 0.25, 0.34, fx - 0.2, 0.32, doorMidX, 0.56, r - 0.02, tTop + 0.02],
         [f - 0.25, 0.24, fx - 0.25, 0.2, doorMidX - 0.05, 0.42, r - 0.02, 0.62],
@@ -316,14 +374,14 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       drawSwoosh(
         [fx - Ra + 0.12, 0.28, doorMidX + 0.25, 0.36, rx + 0.4, b - 0.16, xd + 0.22, c.roofY],
         [fx - Ra + 0.12, 0.22, doorMidX + 0.2, 0.28, rx + 0.32, b - 0.28, xd - 0.06, tTop - 0.04],
-        l.a1,
-        l.dark,
+        hasChrome ? chromeCol : l.a1,
+        hasChrome ? chromeCol : l.dark,
         '#ffffff',
-        0.86,
+        0.88,
+        hasChrome,
       )
       drawSpeedHashes(rx + 0.52, b - 0.18, -0.078, 0.028, 0.24, -0.14, 6, l.a2)
     } else if (styleIdx === 1) {
-      // Sleek dual-tone motorsport contour wave hugging lower door & sweeping up rear quarter!
       drawSwoosh(
         [f - 0.1, 0.24, fx - 0.3, 0.28, doorMidX + 0.1, 0.48, r - 0.04, tTop - 0.02],
         [f - 0.1, 0.15, fx - 0.3, 0.18, doorMidX - 0.1, 0.24, r - 0.04, 0.48],
@@ -335,21 +393,22 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       drawSwoosh(
         [doorMinX - 0.1, 0.24, doorMidX, 0.38, rx + 0.55, b - 0.12, xd + 0.12, c.roofY],
         [doorMinX - 0.1, 0.18, doorMidX - 0.08, 0.26, rx + 0.42, b - 0.22, r - 0.04, 0.68],
-        l.a1,
-        l.a1,
+        hasChrome ? chromeCol : l.a1,
+        hasChrome ? chromeCol : l.a1,
         '#ffffff',
-        0.82,
+        0.86,
+        hasChrome,
       )
       drawSpeedHashes(rx + 0.34, b - 0.14, -0.072, 0.022, 0.22, -0.12, 7, '#ffffff')
     } else if (styleIdx === 2) {
-      // Sharp razor-blade factory contour accent rising along the beltline crease into the rear spoiler shoulder!
       drawSwoosh(
         [fx + 0.15, 0.54, xa, b - 0.04, rx + 0.5, b - 0.02, r - 0.04, tTop + 0.02],
         [fx + 0.15, 0.49, xa - 0.05, b - 0.11, rx + 0.42, b - 0.14, r - 0.04, tTop - 0.12],
         'rgba(255,255,255,0.0)',
-        '#f4f6fa',
+        hasChrome ? chromeCol : '#f4f6fa',
         l.a1,
-        0.82,
+        0.86,
+        hasChrome,
       )
       drawSwoosh(
         [fx - Ra + 0.08, 0.22, doorMidX + 0.12, 0.26, rx + 0.35, 0.46, r - 0.04, 0.68],
@@ -361,21 +420,21 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       )
       drawSpeedHashes(doorMaxX - 0.06, 0.22, -0.08, 0.012, 0.12, 0.06, 6, l.a1)
     } else {
-      // Subtle stealth aerodynamic contour ribbon + metallic accent pinstripe + rear haunch speed-hashes
       drawSwoosh(
         [f - 0.2, 0.3, fx - 0.1, 0.34, doorMidX, 0.52, xd + 0.18, c.roofY],
         [f - 0.2, 0.22, fx - 0.12, 0.24, doorMidX - 0.08, 0.38, r - 0.04, 0.66],
         'rgba(8,10,14,0.0)',
-        l.a1,
+        hasChrome ? chromeCol : l.a1,
         l.a2,
-        0.74,
+        0.82,
+        hasChrome,
       )
       drawSpeedHashes(rx + 0.44, b - 0.2, -0.075, 0.018, 0.18, -0.1, 6, '#ffffff')
     }
 
-    // 2b) Razor-sharp twin rocker accent pinstripes running cleanly along the lower body character line (NO cartoon rainbow arch rings!)
-    poly([[r, 0.175], [f, 0.155], [f, 0.176], [r, 0.198]], l.a1)
-    poly([[r, 0.204], [f, 0.182], [f, 0.19], [r, 0.214]], '#ffffff')
+    // 2b) Razor-sharp twin rocker accent pinstripes (mirror-chrome foil on chrome liveries!)
+    poly([[r, 0.175], [f, 0.155], [f, 0.176], [r, 0.198]], hasChrome ? chromeCol : l.a1, hasChrome)
+    poly([[r, 0.204], [f, 0.182], [f, 0.19], [r, 0.214]], '#ffffff', hasChrome)
 
     // Subtle angled front & rear lower bumper corner motorsport flashes (blended cleanly via gradient)
     drawSwoosh(
@@ -432,9 +491,21 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
         txtG.addColorStop(0.45, l.a1 === '#101215' ? '#f5f7fb' : l.a1)
         txtG.addColorStop(1, l.a2 === '#141820' ? '#e11d2e' : l.a2)
       }
-      g.fillStyle = txtG
+      g.fillStyle = hasChrome ? chromeCol : txtG
       g.fillText(heroWord, 0, 0)
       g.restore()
+      if (cg) {
+        cg.save()
+        cg.translate(px(doorMidX), py(0.39))
+        if (leftSide) cg.scale(-1, 1)
+        cg.rotate(-0.075)
+        cg.font = `italic 900 ${fontH}px "Arial Black", Impact, Arial, sans-serif`
+        cg.textAlign = 'center'
+        cg.textBaseline = 'middle'
+        cg.fillStyle = '#ffffff'
+        cg.fillText(heroWord, 0, 0)
+        cg.restore()
+      }
 
       // Compact WRC front-fender competition number cleanly ahead of the mirror/A-pillar
       const nx = Math.min(doorMaxX + 0.04, xa - 0.04)
@@ -466,7 +537,7 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     txt(l.sponsors[0], r + 0.22, 0.26, 0.054, '#ffffff', true, '#06080c')
     txt(l.name, doorMidX, 0.11, 0.046, '#ffffff', true, '#06080c')
 
-    return side
+    return { color: side, chrome: cCanvas }
   }
 
   const sideR = renderSide(false)
@@ -483,6 +554,14 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
   t.fillStyle = l.base
   t.fillRect(0, 0, TW, TH)
 
+  const topChromeCanvas = hasChrome ? canvas(1024, 512) : null
+  const tc = topChromeCanvas ? topChromeCanvas.getContext('2d')! : null
+  if (tc) {
+    tc.fillStyle = '#000000'
+    tc.fillRect(0, 0, 1024, 512)
+    tc.scale(0.5, 0.5)
+  }
+
   if (artImg) {
     t.save()
     t.globalAlpha = Math.min(0.88, artCfg.alpha)
@@ -493,16 +572,22 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     t.restore()
   }
 
-  const tpoly = (pts: [number, number][], col: string) => {
+  const tpoly = (pts: [number, number][], col: string, chrome = false) => {
     t.fillStyle = col
     t.beginPath()
     pts.forEach(([x, z], i) => (i ? t.lineTo(tx(x), tz(z)) : t.moveTo(tx(x), tz(z))))
     t.closePath()
     t.fill()
+    if (chrome && tc) {
+      tc.fillStyle = '#ffffff'
+      tc.beginPath()
+      pts.forEach(([x, z], i) => (i ? tc.lineTo(tx(x), tz(z)) : tc.moveTo(tx(x), tz(z))))
+      tc.closePath()
+      tc.fill()
+    }
   }
-  // Matte carbon/black anti-glare hood center wedge + silhouette crest
+  // Matte carbon/black anti-glare hood center wedge + chrome pin-stripes & hood speed-hashes!
   {
-    // gradient wedge + hood shutline speed-hash vents (modeled on Škoda Fabia green/black hood reference!)
     const gx0 = tx(f - 1.28),
       gx1 = tx(f - 0.18)
     const grd = t.createLinearGradient(gx0, 0, gx1, 0)
@@ -510,25 +595,34 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     grd.addColorStop(0.18, 'rgba(8,9,12,0.68)')
     grd.addColorStop(1, 'rgba(8,9,12,0.84)')
     tpoly([[f - 1.28, -0.64], [f - 0.18, -0.48], [f - 0.18, 0.48], [f - 1.28, 0.64]], grd as unknown as string)
-    t.lineWidth = 0.014 * tpm
-    for (const [col, k] of [['#ffffff', 1.04], [l.a1, 0.96], [l.a2, 0.8]] as [string, number][]) {
+    t.lineWidth = (hasChrome ? 0.018 : 0.014) * tpm
+    for (const [col, k] of [[hasChrome ? chromeCol : '#ffffff', 1.04], [l.a1, 0.96], [l.a2, 0.8]] as [string, number][]) {
       t.strokeStyle = col
-      t.globalAlpha = 0.9
+      t.globalAlpha = 0.92
       for (const sg of [-1, 1]) {
         t.beginPath()
         t.moveTo(tx(f - 1.28), tz(sg * 0.64 * k))
         t.lineTo(tx(f - 0.18), tz(sg * 0.48 * k))
         t.stroke()
+        if (tc && k > 0.9) {
+          tc.strokeStyle = '#ffffff'
+          tc.lineWidth = 0.02 * tpm
+          tc.beginPath()
+          tc.moveTo(tx(f - 1.28), tz(sg * 0.64 * k))
+          tc.lineTo(tx(f - 0.18), tz(sg * 0.48 * k))
+          tc.stroke()
+        }
       }
       t.globalAlpha = 1
     }
-    // Diagonal hood crease speed-hashes flanking the center anti-glare wedge!
+    // Diagonal hood crease speed-hashes flanking the center anti-glare wedge (mirror-chrome on chrome specs!)
     for (const sg of [-1, 1]) {
       for (let hi = 0; hi < 8; hi++) {
         const hx = f - 1.16 + hi * 0.115
         const hz0 = sg * (0.68 - hi * 0.018)
         const hz1 = sg * (0.82 - hi * 0.018)
-        tpoly([[hx, hz0], [hx + 0.055, hz0], [hx + 0.015, hz1], [hx - 0.04, hz1]], hi % 2 === 0 ? l.dark : l.a1)
+        const isCh = hasChrome && hi % 2 === 1
+        tpoly([[hx, hz0], [hx + 0.055, hz0], [hx + 0.015, hz1], [hx - 0.04, hz1]], isCh ? chromeCol : hi % 2 === 0 ? l.dark : l.a1, isCh)
       }
     }
   }
@@ -592,5 +686,16 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
   fpoly([[-ZR, 0.24], [ZR, 0.24], [ZR, 0.275], [-ZR, 0.275]], l.a2)
 
   const mk = (cv: HTMLCanvasElement) => toTex(cv, { aniso: 16 })
-  return { side: mk(sideR), sideL: mk(sideL), top: mk(top), front: mk(front), box: new THREE.Vector4(xmin, range, H, ZR) }
+  const mkMask = (cv: HTMLCanvasElement | null) => (cv ? toTex(cv, { srgb: false, aniso: 8 }) : undefined)
+  return {
+    side: mk(sideR.color),
+    sideL: mk(sideL.color),
+    top: mk(top),
+    front: mk(front),
+    chromeSide: mkMask(sideR.chrome),
+    chromeSideL: mkMask(sideL.chrome),
+    chromeTop: mkMask(topChromeCanvas),
+    hasChrome,
+    box: new THREE.Vector4(xmin, range, H, ZR),
+  }
 }

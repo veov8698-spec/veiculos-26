@@ -148,7 +148,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.325, w: 0.215, rim: 0.205, kind: 'asphalt', style: 'multi', spokes: 15, band: '#ffc400', size: '215/45 R18', disc: 0.155, rimColor: 0xd4af37, caliper: 0xe11d2e, spring: 0xffc400 },
     wing: 'roof', hoodVents: 'louvers', splitter: 'big', diffuser: true, exhaustKind: 'wideDual', dual: true, tipZ: 0.43, mudFlaps: true, skirts: 'slim',
     plate: 'TORO 24', dirt: 0.08, flareLip: 0.018,
-    livery: L({ base: '#0b1536', dark: '#060a18', a1: '#e11d2e', a2: '#ffc400', a3: '#00c8ff', pattern: 0, number: '24', name: 'TORO RALLY WRC', silhouette: 'bull', silhouetteColor: '#e11d2e', sponsors: ['TORO BRAVO', 'KAIRO WRC', 'NORDVIK OIL'] }),
+    livery: L({ base: '#0b1536', dark: '#060a18', a1: '#e11d2e', a2: '#ffc400', a3: '#00c8ff', pattern: 0, number: '24', name: 'TORO RALLY WRC', silhouette: 'bull', silhouetteColor: '#e11d2e', sponsors: ['TORO BRAVO', 'KAIRO WRC', 'NORDVIK OIL'], chromeStyle: 'gold' }),
     seatAccent: 0x9e111d, harnessRed: true,
   },
   {
@@ -165,7 +165,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.335, w: 0.225, rim: 0.21, kind: 'asphalt', style: 'split', spokes: 7, band: '#e11d2e', size: '225/45 R18', disc: 0.165, rimColor: 0xc8cdd6, caliper: 0xe11d2e, spring: 0xe11d2e },
     aeroStyle: 'shark', head: 'quad', wing: 'gt', hoodVents: 'center', splitter: 'big', exhaustKind: 'quad', dual: true, tipZ: 0.46, diffuser: true, skirts: 'slim',
     plate: 'RLY 77', dirt: 0.06,
-    livery: L({ base: '#f2f3f6', dark: '#0c0e12', a1: '#d4111f', a2: '#141820', a3: '#f2c200', pattern: 1, number: '77', name: 'APEX EAGLE', silhouette: 'eagle', silhouetteColor: '#101318', sponsors: ['STRADA CORSE', 'VELOX PRO', 'IRONWORKS'] }),
+    livery: L({ base: '#f2f3f6', dark: '#0c0e12', a1: '#d4111f', a2: '#141820', a3: '#f2c200', pattern: 1, number: '77', name: 'APEX EAGLE', silhouette: 'eagle', silhouetteColor: '#101318', sponsors: ['STRADA CORSE', 'VELOX PRO', 'IRONWORKS'], chromeStyle: 'silver' }),
     seatAccent: 0x221215, harnessRed: true,
   },
   {
@@ -182,7 +182,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.325, w: 0.225, rim: 0.205, kind: 'asphalt', style: 'mesh', spokes: 10, band: '#ff7a00', size: '235/45 R18', disc: 0.16, rimColor: 0xc59b38, caliper: 0xff7a00, spring: 0xff7a00 },
     aeroStyle: 'shark', head: 'slim', wing: 'duck', hoodVents: 'center', splitter: 'big', exhaustKind: 'centerDual', tipZ: 0.08, dual: true, diffuser: true, skirts: 'slim',
     plate: 'TGR 03', dirt: 0.05,
-    livery: L({ base: '#ff6200', dark: '#0b0c0f', a1: '#101215', a2: '#ffffff', a3: '#ffc400', pattern: 3, number: '03', name: 'BENGAL COUPE', silhouette: 'tiger', silhouetteColor: '#0b0c0f', sponsors: ['HELIOS FUEL', 'TIGRE RACING', 'KAIRO WRC'] }),
+    livery: L({ base: '#ff6200', dark: '#0b0c0f', a1: '#101215', a2: '#ffffff', a3: '#ffc400', pattern: 3, number: '03', name: 'BENGAL COUPE', silhouette: 'tiger', silhouetteColor: '#0b0c0f', sponsors: ['HELIOS FUEL', 'TIGRE RACING', 'KAIRO WRC'], chromeStyle: 'gold' }),
     seatAccent: 0x26170c, harnessRed: false,
   },
   {
@@ -216,7 +216,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.315, w: 0.205, rim: 0.19, kind: 'gravel', style: 'multi', spokes: 15, band: '#f2c200', size: '205/65 R15', disc: 0.145, rimColor: 0xd4a838, caliper: 0xe11d2e, spring: 0x1d4fd8 },
     aeroStyle: 'groupA', head: 'round', wing: 'duck', hoodVents: 'louvers', spotlights: 4, splitter: 'lip', skirts: 'slim', mudFlaps: true, exhaustKind: 'classicTwin', dual: true, tipZ: 0.4,
     plate: 'GRP 95', dirt: 0.22, flareLip: 0.022, wheelLettering: false,
-    livery: L({ base: '#0f296b', dark: '#081538', a1: '#f2c200', a2: '#4cc3ff', a3: '#e11d2e', pattern: 4, number: '555', name: 'CLASSIC GROUP A', silhouette: 'lion', silhouetteColor: '#f2c200', sponsors: ['GOLD LION', 'ROSSO CORSE', 'KAIRO WRC'] }),
+    livery: L({ base: '#0f296b', dark: '#081538', a1: '#f2c200', a2: '#4cc3ff', a3: '#e11d2e', pattern: 4, number: '555', name: 'CLASSIC GROUP A', silhouette: 'lion', silhouetteColor: '#f2c200', sponsors: ['GOLD LION', 'ROSSO CORSE', 'KAIRO WRC'], chromeStyle: 'gold' }),
     seatAccent: 0x0e2254, harnessRed: true,
   },
   {
@@ -267,7 +267,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.325, w: 0.24, rim: 0.22, kind: 'asphalt', style: 'split', spokes: 7, band: '#00d4ff', size: '245/40 R18', disc: 0.175, rimColor: 0xb8bec8, caliper: 0xe11d2e, spring: 0xe11d2e },
     wing: 'gt', hoodVents: 'nostril', splitter: 'canards', diffuser: true, intakes: 'big', skirts: 'slim', exhaustKind: 'centerDual', tipZ: 0.08, dual: true,
     plate: 'SHK 09', dirt: 0.0, flareLip: 0.016,
-    livery: L({ base: '#cfd4dc', dark: '#0d0f13', a1: '#e11d2e', a2: '#00a8ff', a3: '#111318', pattern: 7, number: '09', name: 'TARMAC SHARK', silhouette: 'shark', silhouetteColor: '#e11d2e', sponsors: ['SHARK TARMAC', 'VELOX', 'KAIRO P-ZERO'] }),
+    livery: L({ base: '#cfd4dc', dark: '#0d0f13', a1: '#e11d2e', a2: '#00a8ff', a3: '#111318', pattern: 7, number: '09', name: 'TARMAC SHARK', silhouette: 'shark', silhouetteColor: '#e11d2e', sponsors: ['SHARK TARMAC', 'VELOX', 'KAIRO P-ZERO'], chromeStyle: 'silver' }),
     seatAccent: 0x241012, harnessRed: true,
   },
   {
@@ -301,7 +301,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.385, w: 0.27, rim: 0.235, kind: 'gravel', style: 'mesh', spokes: 10, band: '#00e5ff', size: '275/60 R18', disc: 0.18, rimColor: 0xd0d5de, caliper: 0x00d4ff, spring: 0x00d4ff },
     aeroStyle: 'shark', head: 'slim', wing: 'twin', hoodVents: 'center', roofScoop: true, intakes: 'big', splitter: 'canards', diffuser: true, exhaustKind: 'centerOval', dual: true, tipZ: 0.0, engineMid: true, openRear: true, skirts: 'slim',
     plate: 'DRG 00', dirt: 0.15, flareLip: 0.024,
-    livery: L({ base: '#0d1226', dark: '#060812', a1: '#00e5ff', a2: '#ff1e56', a3: '#ffffff', pattern: 9, number: '00', name: 'DRAGON PROTO', silhouette: 'dragon', silhouetteColor: '#00e5ff', sponsors: ['NEXORA HYPER', 'DRACO LABS', 'KAIRO WRC'] }),
+    livery: L({ base: '#0d1226', dark: '#060812', a1: '#00e5ff', a2: '#ff1e56', a3: '#ffffff', pattern: 9, number: '00', name: 'DRAGON PROTO', silhouette: 'dragon', silhouetteColor: '#00e5ff', sponsors: ['NEXORA HYPER', 'DRACO LABS', 'KAIRO WRC'], chromeStyle: 'silver' }),
     seatAccent: 0x0d2230, harnessRed: true,
   },
   {
@@ -318,7 +318,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.33, w: 0.25, rim: 0.215, kind: 'asphalt', style: 'aero', spokes: 6, band: '#ff1a2e', size: '255/40 R19', disc: 0.17, rimColor: 0x15161a, caliper: 0xe11d2e, spring: 0xe11d2e },
     wing: 'twin', hoodVents: 'louvers', intakes: 'big', splitter: 'canards', diffuser: true, exhaustKind: 'quad', dual: true, tipZ: 0.45, skirts: 'slim',
     plate: 'RPR 13', dirt: 0.03, flareLip: 0.026,
-    livery: L({ base: '#09090b', dark: '#040405', a1: '#e8182b', a2: '#ff3d3d', a3: '#ffffff', pattern: 10, number: '13', name: 'CRIMSON REAPER', silhouette: 'wolf', silhouetteColor: '#e8182b', sponsors: ['REAPER RACING', 'KAIRO WRC', 'BLOODLINE OIL'] }),
+    livery: L({ base: '#09090b', dark: '#040405', a1: '#e8182b', a2: '#ff3d3d', a3: '#ffffff', pattern: 10, number: '13', name: 'CRIMSON REAPER', silhouette: 'wolf', silhouetteColor: '#e8182b', sponsors: ['REAPER RACING', 'KAIRO WRC', 'BLOODLINE OIL'], chromeStyle: 'accent' }),
     seatAccent: 0x3a0a10, harnessRed: true,
   },
   {
@@ -335,7 +335,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.325, w: 0.245, rim: 0.215, kind: 'asphalt', style: 'mesh', spokes: 10, band: '#a855f7', size: '255/40 R19', disc: 0.17, rimColor: 0x2c1558, caliper: 0x8b3cf0, spring: 0x8b3cf0 },
     aeroStyle: 'shark', head: 'slim', wing: 'gt', hoodVents: 'center', splitter: 'big', exhaustKind: 'centerDual', tipZ: 0.08, dual: true, diffuser: true, skirts: 'slim',
     plate: 'NSH 99', dirt: 0.02, flareLip: 0.03,
-    livery: L({ base: '#0a0713', dark: '#040309', a1: '#a855f7', a2: '#2f6bff', a3: '#ffffff', pattern: 11, number: '99', name: 'NIGHTSHADE VIPER', silhouette: 'cobra', silhouetteColor: '#a855f7', sponsors: ['NIGHTSHADE', 'KAIRO P-ZERO', 'VIPER LABS'] }),
+    livery: L({ base: '#0a0713', dark: '#040309', a1: '#a855f7', a2: '#2f6bff', a3: '#ffffff', pattern: 11, number: '99', name: 'NIGHTSHADE VIPER', silhouette: 'cobra', silhouetteColor: '#a855f7', sponsors: ['NIGHTSHADE', 'KAIRO P-ZERO', 'VIPER LABS'], chromeStyle: 'accent' }),
     seatAccent: 0x1c0f3a, harnessRed: false,
   },
   {
@@ -352,7 +352,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.335, w: 0.245, rim: 0.215, kind: 'asphalt', style: 'split', spokes: 7, band: '#1e90ff', size: '245/40 R19', disc: 0.175, rimColor: 0x111318, caliper: 0x1e6bff, spring: 0x1e6bff },
     aeroStyle: 'shark', head: 'quad', wing: 'gt', hoodVents: 'center', splitter: 'canards', intakes: 'big', exhaustKind: 'quad', dual: true, tipZ: 0.46, diffuser: true, skirts: 'slim',
     plate: 'THD 77', dirt: 0.03, flareLip: 0.026,
-    livery: L({ base: '#07090f', dark: '#030407', a1: '#1e90ff', a2: '#6fd0ff', a3: '#ffffff', pattern: 12, number: '07', name: 'BLUE THUNDER', silhouette: 'eagle', silhouetteColor: '#1e90ff', sponsors: ['THUNDER CORSE', 'VOLT PRO', 'KAIRO WRC'] }),
+    livery: L({ base: '#07090f', dark: '#030407', a1: '#1e90ff', a2: '#6fd0ff', a3: '#ffffff', pattern: 12, number: '07', name: 'BLUE THUNDER', silhouette: 'eagle', silhouetteColor: '#1e90ff', sponsors: ['THUNDER CORSE', 'VOLT PRO', 'KAIRO WRC'], chromeStyle: 'accent' }),
     seatAccent: 0x0c1a38, harnessRed: false,
   },
   {
@@ -369,7 +369,7 @@ const RAW: Omit<CarSpec, 'dyn'>[] = [
     tire: { R: 0.325, w: 0.255, rim: 0.225, kind: 'asphalt', style: 'split', spokes: 7, band: '#22e08a', size: '265/35 R19', disc: 0.18, rimColor: 0x14171a, caliper: 0x22e08a, spring: 0x22e08a },
     wing: 'twin', hoodVents: 'nostril', splitter: 'canards', diffuser: true, intakes: 'big', skirts: 'slim', exhaustKind: 'centerDual', tipZ: 0.08, dual: true,
     plate: 'MMB 21', dirt: 0.0, flareLip: 0.022,
-    livery: L({ base: '#060a09', dark: '#020504', a1: '#22e08a', a2: '#b6ff3d', a3: '#ffffff', pattern: 13, number: '21', name: 'TOXIC MAMBA', silhouette: 'shark', silhouetteColor: '#22e08a', sponsors: ['MAMBA TARMAC', 'KAIRO P-ZERO', 'TOXIN FUEL'] }),
+    livery: L({ base: '#060a09', dark: '#020504', a1: '#22e08a', a2: '#b6ff3d', a3: '#ffffff', pattern: 13, number: '21', name: 'TOXIC MAMBA', silhouette: 'shark', silhouetteColor: '#22e08a', sponsors: ['MAMBA TARMAC', 'KAIRO P-ZERO', 'TOXIN FUEL'], chromeStyle: 'accent' }),
     seatAccent: 0x0a2418, harnessRed: false,
   },
 ]

@@ -160,6 +160,7 @@ export interface ViewerCallbacks {
   onLoading?: (b: boolean) => void
   onBuilt?: (c: BuiltCar) => void
   onTelemetry?: (t: Telemetry | null) => void
+  onEngineChange?: (on: boolean) => void
 }
 
 export class Viewer {
@@ -186,6 +187,11 @@ export class Viewer {
   cutaway = false
   autoCut = false
   spin = false
+  engineOn = false
+  private currentView: ViewId = 'front34'
+  private studioRpm = 950
+  private studioRevTimer = 0
+  private studioLightLevel = 0
   private suspOffset = 0
   private pmrem: THREE.PMREMGenerator
   private envTex: THREE.Texture | null = null
@@ -414,11 +420,60 @@ export class Viewer {
     if (this.car) this.car.greenhouse.visible = !v
   }
 
+  /** Detects whether the viewer camera is physically inside the car cabin (smoothly switches interior/exterior audio!) */
+  private isCameraInsideCabin(): boolean {
+    if (!this.car) return false
+    if (this.currentView === 'interior') return true
+    const s = this.car.spec
+    const p = this.camera.position
+    return (
+      p.x < s.xa + 0.12 &&
+      p.x > s.xd - 0.12 &&
+      p.y > s.y0 + 0.1 &&
+      p.y < s.yr + 0.05 &&
+      Math.abs(p.z) < s.hwMid * 0.85
+    )
+  }
+
+  /** Starts or stops the rally car engine in Studio Mode — fires real ignition sound & turns headlights + beams ON! */
+  setEngineOn(on: boolean) {
+    if (this.drive.active) return
+    if (on === this.engineOn) return
+    this.engineOn = on
+    this.studioRpm = 1050
+    this.studioRevTimer = 0
+    if (on) {
+      this.drive.audio.startEngine(this.isCameraInsideCabin() ? 1 : 0)
+    } else {
+      this.drive.audio.stopEngine()
+      this.car?.setEngineLights(0, false)
+      const leds = this.car?.interior.userData.shiftLeds as { mat: THREE.MeshStandardMaterial; t: number }[] | undefined
+      leds?.forEach((l) => (l.mat.emissiveIntensity = 0.08))
+    }
+    this.cb.onEngineChange?.(on)
+  }
+
+  /** Aggressive neutral throttle blip in Studio Mode: real rev bark + turbo BOV flutter + anti-lag pop! */
+  revEngine() {
+    if (this.drive.active) return
+    if (!this.engineOn) this.setEngineOn(true)
+    this.studioRevTimer = 1.05
+    this.drive.audio.triggerBlip(1.0)
+    setTimeout(() => {
+      if (this.engineOn && !this.drive.active) {
+        this.drive.audio.triggerBov(1.35)
+        this.drive.audio.triggerEstralo(0.95)
+      }
+    }, 640)
+  }
+
   setDriving(on: boolean) {
     if (on === this.drive.active) return
     if (on) {
       this.tween = null
       this.spin = false
+      this.engineOn = true
+      this.cb.onEngineChange?.(true)
       this.controls.enabled = false
       this.floor.visible = false
       this.tireShadows.forEach((t) => (t.visible = false))
@@ -428,6 +483,9 @@ export class Viewer {
       this.setEnv(this.env)
     } else {
       this.drive.stop(this.car)
+      this.engineOn = false
+      this.studioLightLevel = 0
+      this.cb.onEngineChange?.(false)
       this.controls.enabled = true
       this.floor.visible = true
       this.contact.visible = true
@@ -507,6 +565,9 @@ export class Viewer {
     this.setXray(this.xray)
     this.setCutaway(this.cutaway)
     this.applyWet()
+    if (this.engineOn && !this.drive.active) {
+      built.setEngineLights(1, false)
+    }
     this.cb.onBuilt?.(built)
     this.cb.onLoading?.(false)
     if (this.drive.active) {
@@ -519,6 +580,7 @@ export class Viewer {
   setView(v: ViewId, instant = false) {
     const car = this.car
     if (!car) return
+    this.currentView = v
     const s = car.spec
     const L = car.dims.length
     const xF = s.wb / 2 + s.ovF
@@ -606,6 +668,41 @@ export class Viewer {
             if (flex) flex.uSpinZ.value = g.userData.spin.rotation.z
           })
         }
+        // Studio Mode live engine idle/rev audio (auto interior/exterior crossfade!) + dynamic headlights + xenon ignition flash!
+        if (this.engineOn) {
+          this.studioLightLevel = Math.min(1, this.studioLightLevel + dt * 2.2)
+          const xenonPulse = this.studioLightLevel < 0.28 ? 1.0 + Math.sin((this.studioLightLevel / 0.28) * Math.PI) * 0.35 : 1.0
+          this.car.setEngineLights(this.studioLightLevel * xenonPulse, false)
+          if (this.studioRevTimer > 0) {
+            this.studioRevTimer = Math.max(0, this.studioRevTimer - dt)
+            const targetRpm = this.studioRevTimer > 0.45 ? 7300 : 1250
+            this.studioRpm = THREE.MathUtils.lerp(this.studioRpm, targetRpm, 1 - Math.exp(-dt * 10))
+          } else {
+            this.studioRpm = THREE.MathUtils.lerp(this.studioRpm, 1120 + Math.sin(performance.now() * 0.012) * 55, 1 - Math.exp(-dt * 8))
+          }
+          const leds = this.car.interior.userData.shiftLeds as { mat: THREE.MeshStandardMaterial; t: number }[] | undefined
+          if (leds) {
+            const lit = THREE.MathUtils.clamp((this.studioRpm - 3200) / 4200, 0, 1)
+            leds.forEach((l) => (l.mat.emissiveIntensity = lit >= l.t - 0.05 ? 3.2 : 0.14))
+          }
+          this.drive.audio.update({
+            running: true,
+            rpm: this.studioRpm,
+            throttle: this.studioRevTimer > 0.45 ? 0.95 : 0.0,
+            boost: this.studioRevTimer > 0.35 ? 1.45 : 0.0,
+            nitro: false,
+            speedKmh: 0,
+            slip: 0,
+            rough: 0,
+            isGravelSurface: false,
+            interior: this.isCameraInsideCabin() ? 1 : 0,
+            braking: false,
+            airborne: false,
+          })
+        } else if (this.studioLightLevel > 0) {
+          this.studioLightLevel = Math.max(0, this.studioLightLevel - dt * 4.5)
+          this.car.setEngineLights(this.studioLightLevel, false)
+        }
       }
     }
     if (this.rainOn) {
@@ -626,6 +723,7 @@ export class Viewer {
 
   dispose() {
     cancelAnimationFrame(this.raf)
+    this.drive.audio.dispose()
     this.ro.disconnect()
     this.controls.dispose()
     this.composer.dispose()

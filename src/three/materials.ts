@@ -11,6 +11,10 @@ export interface LiveryTextures {
   sideL: THREE.Texture
   top: THREE.Texture
   front: THREE.Texture
+  chromeSide?: THREE.Texture
+  chromeSideL?: THREE.Texture
+  chromeTop?: THREE.Texture
+  hasChrome?: boolean
   box: THREE.Vector4 // xmin, length, height, half-width range
 }
 
@@ -44,7 +48,16 @@ export interface PaintOpts {
   hood?: { x0: number; x1: number; z: number }
   /** 0..1 amount of paint wear (scratches on the underside / rear, stone chips, sun-fade, abrasion) */
   wear?: number
+  /** per-car seed for subtle stamped sheet-metal micro-dents & reflection distortion */
+  dentSeed?: number
 }
+
+const dummyBlackTex = (() => {
+  const data = new Uint8Array([0, 0, 0, 255])
+  const t = new THREE.DataTexture(data, 1, 1)
+  t.needsUpdate = true
+  return t
+})()
 
 export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, po: PaintOpts = {}) {
   const wh = po.wheels ?? { fx: 1.25, rx: -1.25, R: 0.33, Ra: 0.4 }
@@ -53,6 +66,11 @@ export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, 
     uSideL: { value: l.sideL },
     uTop: { value: l.top },
     uFront: { value: l.front },
+    uChromeSide: { value: l.chromeSide ?? dummyBlackTex },
+    uChromeSideL: { value: l.chromeSideL ?? dummyBlackTex },
+    uChromeTop: { value: l.chromeTop ?? dummyBlackTex },
+    uHasChrome: { value: l.hasChrome ? 1.0 : 0.0 },
+    uDentSeed: { value: po.dentSeed ?? 1.7 },
     uBox: { value: l.box },
     uDirt: { value: 0 },
     uWet: { value: 0 },
@@ -70,7 +88,7 @@ export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, 
     clearcoat: 1,
     clearcoatRoughness: 0.012,
     ior: 1.56,
-    envMapIntensity: 1.55,
+    envMapIntensity: 1.62,
     specularIntensity: 1.0,
   })
   m.name = 'MI_AutomotivePaint_Clearcoat'
@@ -87,11 +105,13 @@ export function makePaint(l: LiveryTextures, baseColor = 0xffffff, flake = 0.0, 
         '#include <common>',
         `#include <common>
 uniform sampler2D uSide; uniform sampler2D uSideL; uniform sampler2D uTop; uniform sampler2D uFront;
+uniform sampler2D uChromeSide; uniform sampler2D uChromeSideL; uniform sampler2D uChromeTop;
+uniform float uHasChrome; uniform float uDentSeed; uniform mat4 uCarInv;
 uniform vec4 uBox; uniform float uDirt; uniform float uWet; uniform vec4 uWh; uniform float uFlake;
 uniform vec4 uHood; uniform float uWear;
 varying vec3 vWPos; varying vec3 vWNrm;
 float gDirt; float gDrop; float gNz; float gFlake; float gScr; float gMark; float gDust;
-float gScratch; float gAbr; float gChip; float gSun; float gHaze; float gGap;
+float gScratch; float gAbr; float gChip; float gSun; float gHaze; float gGap; float gChrome;
 float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
 // one layer of randomly oriented, tapered hairline scratches (one short scratch per cell, never crossing the cell border)
 float scr(vec2 p, float scale, float thick, float dens, float fpw){
@@ -112,7 +132,46 @@ float h31(vec3 p){ p=fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p
 float vn(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
  return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
             mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }
-float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a*=.5;} return s; }`,
+float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a*=.5;} return s; }
+// Subtle realistic stamped sheet-metal rally micro-dents & shallow panel waviness (bends passing specular reflections!)
+vec3 bodyDentDelta(vec3 p, vec3 wn, float seed) {
+  vec3 acc = vec3(0.0);
+  // 8 deterministic subtle sheet-metal rally dimples on doors, fenders & quarter panels
+  for (int i = 0; i < 8; i++) {
+    float fi = float(i);
+    float s0 = h21(vec2(fi * 3.17 + seed, 1.37));
+    float s1 = h21(vec2(fi * 5.73 + seed, 7.91));
+    float s2 = h21(vec2(fi * 9.11 + seed, 4.23));
+    float side = (mod(fi, 2.0) < 0.5) ? 1.0 : -1.0;
+    vec3 c = vec3(
+      mix(-1.55, 1.45, s0),
+      mix(0.32, 0.88, s1),
+      side * mix(0.76, 0.94, s2)
+    );
+    // Put 2 shallow micro-dings on hood / roof shoulders too
+    if (i == 6) c = vec3(mix(0.95, 1.55, s0), 0.82, (s1 - 0.5) * 0.9);
+    if (i == 7) c = vec3(mix(-1.45, -0.75, s0), 0.72, side * 0.86);
+    float rad = mix(0.085, 0.165, s2);
+    vec3 d = p - c;
+    // Slightly elongated horizontally along car airflow / door crease
+    vec3 dAniso = vec3(d.x * 0.78, d.y * 1.15, d.z);
+    float r2 = dot(dAniso, dAniso) / (rad * rad);
+    if (r2 < 5.5) {
+      float w = exp(-r2);
+      float amp = mix(0.038, 0.068, s1);
+      acc += (dAniso / (rad * rad)) * (2.0 * amp * w);
+    }
+  }
+  // Ultra-subtle stamped aluminum sheet-metal oil-canning wave (~42cm wavelength) on doors/fenders
+  float waveAmp = 0.014 * (1.0 - abs(wn.y) * 0.55);
+  vec3 wq = p * 5.2 + vec3(seed * 2.1, seed * 0.7, seed * 1.3);
+  vec3 wGrad = vec3(
+    vn(wq + vec3(0.25, 0.0, 0.0)) - vn(wq - vec3(0.25, 0.0, 0.0)),
+    vn(wq + vec3(0.0, 0.25, 0.0)) - vn(wq - vec3(0.0, 0.25, 0.0)),
+    vn(wq + vec3(0.0, 0.0, 0.25)) - vn(wq - vec3(0.0, 0.0, 0.25))
+  );
+  return acc + wGrad * waveAmp;
+}`,
       )
       .replace(
         '#include <color_fragment>',
@@ -121,13 +180,18 @@ float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a
   vec3 wn = normalize(vWNrm);
   vec3 an = pow(abs(wn), vec3(10.0)); an /= (an.x+an.y+an.z+1e-5);
   float u = (vWPos.x - uBox.x)/uBox.y;
+  vec2 uvSide = vec2(u, vWPos.y/uBox.z);
+  vec2 uvTop = vec2(u, 1.0 - (vWPos.z + uBox.w)/(2.0*uBox.w));
   vec3 cs = vWPos.z >= 0.0
-    ? texture2D(uSide, vec2(u, vWPos.y/uBox.z)).rgb
-    : texture2D(uSideL, vec2(u, vWPos.y/uBox.z)).rgb;
-  vec3 ct = texture2D(uTop, vec2(u, 1.0 - (vWPos.z + uBox.w)/(2.0*uBox.w))).rgb;
+    ? texture2D(uSide, uvSide).rgb
+    : texture2D(uSideL, uvSide).rgb;
+  vec3 ct = texture2D(uTop, uvTop).rgb;
   float uF = wn.x > 0.0 ? 0.5 - vWPos.z/(2.0*uBox.w) : 0.5 + vWPos.z/(2.0*uBox.w);
   vec3 cf = texture2D(uFront, vec2(uF, vWPos.y/uBox.z)).rgb;
   diffuseColor.rgb *= cs*an.z + ct*an.y + cf*an.x;
+  float chS = vWPos.z >= 0.0 ? texture2D(uChromeSide, uvSide).r : texture2D(uChromeSideL, uvSide).r;
+  float chT = texture2D(uChromeTop, uvTop).r;
+  gChrome = clamp((chS * an.z + chT * an.y) * uHasChrome, 0.0, 1.0);
   float fp = length(fwidth(vWPos));
   float nz = fbm(vWPos*vec3(5.0,8.0,5.0));
   gNz = fbm(vWPos*2.3 + 7.0);
@@ -191,6 +255,9 @@ float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a
   float sillAO = mix(0.54, 1.0, smoothstep(0.04, 0.48, yy));
   float undercutAO = mix(0.58, 1.0, smoothstep(-0.72, 0.18, wn.y));
   diffuseColor.rgb *= sillAO * undercutAO * (1.0 - 0.44 * archAO);
+  // Chrome foil vinyl boost: preserve mirror-bright metallic reflectance where gChrome > 0
+  float chClean = gChrome * (1.0 - gDirt * 0.9);
+  diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb * 1.18, vec3(0.74)), chClean * 0.65);
 
   // bonnet shut-line: painted flush into the panel (no floating geometry)
   gGap = 0.0;
@@ -218,6 +285,7 @@ float fbm(vec3 p){ float a=.5,s=0.; for(int i=0;i<4;i++){ s+=a*vn(p); p*=2.03; a
         `#include <roughnessmap_fragment>
 roughnessFactor = clamp(roughnessFactor + (gNz-0.5)*0.09 + gMark*0.1, 0.05, 1.0);
 roughnessFactor = clamp(roughnessFactor + gSun*0.12 + gHaze*0.03, 0.05, 1.0);
+roughnessFactor = mix(roughnessFactor, 0.032, gChrome * (1.0 - gDirt * 0.9));
 roughnessFactor = mix(roughnessFactor, 0.62, clamp(gScratch*0.7 + gAbr*0.8 + gChip + gGap, 0.0, 1.0));
 roughnessFactor = mix(roughnessFactor, 0.55, clamp(gDust*1.2, 0.0, 0.7));
 roughnessFactor = mix(roughnessFactor, 0.95, gDirt);
@@ -226,7 +294,8 @@ roughnessFactor = mix(roughnessFactor*(1.0-0.6*uWet), 0.03, gDrop);`,
       .replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
-metalnessFactor = clamp(0.16 + gFlake*0.68, 0.0, 0.85) * (1.0 - gDirt * 0.85);`,
+float baseMetal = clamp(0.16 + gFlake*0.68, 0.0, 0.85);
+metalnessFactor = mix(baseMetal, 0.99, gChrome) * (1.0 - gDirt * 0.88);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -234,7 +303,10 @@ metalnessFactor = clamp(0.16 + gFlake*0.68, 0.0, 0.85) * (1.0 - gDirt * 0.85);`,
 {
   vec3 dn = vec3(vn(vWPos*95.0+3.0)-.5, vn(vWPos*95.0+9.0)-.5, 0.0);
   dn = mat3(viewMatrix) * dn;
-  normal = normalize(normal + (0.9*gDrop + 0.35*gDirt)*dn*0.35);
+  vec3 dentWorld = bodyDentDelta(vWPos, normalize(vWNrm), uDentSeed) * mat3(uCarInv);
+  vec3 dentV = mat3(viewMatrix) * dentWorld;
+  dentV -= normal * dot(dentV, normal);
+  normal = normalize(normal + (0.9*gDrop + 0.35*gDirt)*dn*0.35 + dentV);
 }`,
       )
       .replace(
@@ -242,13 +314,15 @@ metalnessFactor = clamp(0.16 + gFlake*0.68, 0.0, 0.85) * (1.0 - gDirt * 0.85);`,
         `#include <clearcoat_normal_fragment_maps>
 #ifdef USE_CLEARCOAT
 {
-  // orange-peel: low-amplitude, ~18 mm wavelength waviness in the clear coat only
+  // orange-peel: low-amplitude, ~18 mm wavelength waviness + subtle sheet-metal dent reflection distortion!
   float pf = 1.0 - smoothstep(0.004, 0.012, length(fwidth(vWPos)));
   vec3 q = vWPos*42.0;
   vec3 g = vec3(vn(q+vec3(.5,0,0))-vn(q-vec3(.5,0,0)), vn(q+vec3(0,.5,0)-3.1)-vn(q-vec3(0,.5,0)-3.1), vn(q+vec3(0,0,.5)+6.7)-vn(q-vec3(0,0,.5)+6.7));
   g = mat3(viewMatrix) * g;
   g -= clearcoatNormal * dot(g, clearcoatNormal);
-  clearcoatNormal = normalize(clearcoatNormal + g * 0.028 * pf * (1.0 - gDirt));
+  vec3 dentCC = mat3(viewMatrix) * (bodyDentDelta(vWPos, normalize(vWNrm), uDentSeed) * mat3(uCarInv));
+  dentCC -= clearcoatNormal * dot(dentCC, clearcoatNormal);
+  clearcoatNormal = normalize(clearcoatNormal + g * 0.026 * pf * (1.0 - gDirt) + dentCC * 1.15);
 }
 #endif`,
       )
@@ -256,13 +330,13 @@ metalnessFactor = clamp(0.16 + gFlake*0.68, 0.0, 0.85) * (1.0 - gDirt * 0.85);`,
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
 #ifdef USE_CLEARCOAT
-material.clearcoatRoughness = clamp(material.clearcoatRoughness + gScr*0.2 + gMark*0.04 + gScratch*0.38 + gAbr*0.32 + gHaze*0.05 + gSun*0.06, 0.0, 1.0);
+material.clearcoatRoughness = clamp(mix(material.clearcoatRoughness, 0.005, gChrome * (1.0 - gDirt * 0.9)) + gScr*0.2 + gMark*0.04 + gScratch*0.38 + gAbr*0.32 + gHaze*0.05 + gSun*0.06, 0.0, 1.0);
 material.clearcoat *= 1.0 - clamp(gDust*0.8 + gDirt + gScratch*0.45 + gAbr*0.8 + gChip + gSun*0.3 + gGap, 0.0, 0.95);
 #endif`,
       )
   }
   m.userData.uniforms = uniforms
-  m.customProgramCacheKey = () => 'paint-livery-v7'
+  m.customProgramCacheKey = () => 'paint-livery-v8-dents-chrome'
   return m
 }
 

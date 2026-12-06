@@ -3,184 +3,7 @@ import type { BuiltCar } from './car'
 import { groundTex } from './tex'
 import { decalBanner } from './ext'
 import type { TireFlexUniforms } from './wheel'
-
-/** Procedural WebAudio WRC Rally1 Engine, Turbo Spool, Nitro Jet & Explosive Anti-Lag Crackle ('Estralo') Synth */
-class RallyAudio {
-  private ctx: AudioContext | null = null
-  private master: GainNode | null = null
-  private osc1: OscillatorNode | null = null
-  private osc2: OscillatorNode | null = null
-  private engGain: GainNode | null = null
-  private engFilter: BiquadFilterNode | null = null
-  private turboOsc: OscillatorNode | null = null
-  private turboGain: GainNode | null = null
-  private nitroGain: GainNode | null = null
-  private noiseBuf: AudioBuffer | null = null
-  private clipCurve: Float32Array<ArrayBuffer> | null = null
-
-  ensure() {
-    try {
-      if (!this.ctx) {
-        const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-        if (!AC) return
-        const ctx = new AC()
-        this.ctx = ctx
-        const master = ctx.createGain()
-        master.gain.value = 0.28
-        master.connect(ctx.destination)
-        this.master = master
-
-        // Reusable 1.2s white-noise buffer + soft-clip overdrive curve for gunshot ALS pops & nitro jet
-        const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 1.2), ctx.sampleRate)
-        const ch = buf.getChannelData(0)
-        for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1
-        this.noiseBuf = buf
-
-        const curve = new Float32Array(new ArrayBuffer(256 * 4))
-        for (let i = 0; i < 256; i++) {
-          const x = (i / 128) - 1
-          curve[i] = Math.tanh(x * 4.5)
-        }
-        this.clipCurve = curve
-
-        // 1.6L Turbo WRC Rally1 4-Cylinder Engine Note
-        const engFilter = ctx.createBiquadFilter()
-        engFilter.type = 'lowpass'
-        engFilter.frequency.value = 320
-        engFilter.Q.value = 2.4
-        const engGain = ctx.createGain()
-        engGain.gain.value = 0.0
-        engFilter.connect(engGain)
-        engGain.connect(master)
-
-        const osc1 = ctx.createOscillator()
-        osc1.type = 'sawtooth'
-        osc1.frequency.value = 55
-        const osc2 = ctx.createOscillator()
-        osc2.type = 'square'
-        osc2.frequency.value = 27.5
-        const g2 = ctx.createGain()
-        g2.gain.value = 0.45
-        osc1.connect(engFilter)
-        osc2.connect(g2)
-        g2.connect(engFilter)
-        osc1.start()
-        osc2.start()
-        this.osc1 = osc1
-        this.osc2 = osc2
-        this.engFilter = engFilter
-        this.engGain = engGain
-
-        // Garrett WRC Turbocharger Compressor Whistle
-        const turboOsc = ctx.createOscillator()
-        turboOsc.type = 'sine'
-        turboOsc.frequency.value = 2200
-        const turboGain = ctx.createGain()
-        turboGain.gain.value = 0.0
-        turboOsc.connect(turboGain)
-        turboGain.connect(master)
-        turboOsc.start()
-        this.turboOsc = turboOsc
-        this.turboGain = turboGain
-
-        // Pressurized Nitro / Anti-Lag Jet Roar Loop
-        const nSrc = ctx.createBufferSource()
-        nSrc.buffer = buf
-        nSrc.loop = true
-        const nFilt = ctx.createBiquadFilter()
-        nFilt.type = 'bandpass'
-        nFilt.frequency.value = 580
-        nFilt.Q.value = 0.75
-        const nitroGain = ctx.createGain()
-        nitroGain.gain.value = 0.0
-        nSrc.connect(nFilt)
-        nFilt.connect(nitroGain)
-        nitroGain.connect(master)
-        nSrc.start()
-        this.nitroGain = nitroGain
-      }
-      if (this.ctx.state === 'suspended') void this.ctx.resume()
-    } catch {
-      // Ignore audio policy restrictions gracefully
-    }
-  }
-
-  update(rpm: number, throttle: number, boost: number, nitro: boolean) {
-    if (!this.ctx || !this.engGain || !this.osc1 || !this.osc2 || !this.engFilter || !this.turboOsc || !this.turboGain || !this.nitroGain) return
-    try {
-      const t = this.ctx.currentTime
-      const f0 = Math.max(36, (rpm / 60) * 2) // 4-cylinder firing frequency
-      this.osc1.frequency.setTargetAtTime(f0, t, 0.025)
-      this.osc2.frequency.setTargetAtTime(f0 * 0.502, t, 0.025)
-      this.engFilter.frequency.setTargetAtTime(220 + (rpm / 8200) * 1450 + throttle * 520, t, 0.03)
-      this.engGain.gain.setTargetAtTime(0.08 + throttle * 0.14 + (rpm / 8200) * 0.08, t, 0.04)
-
-      const bNorm = Math.max(0, boost / 2.2)
-      this.turboOsc.frequency.setTargetAtTime(1900 + bNorm * 3400, t, 0.04)
-      this.turboGain.gain.setTargetAtTime(bNorm * 0.028, t, 0.05)
-      this.nitroGain.gain.setTargetAtTime(nitro ? 0.24 : 0.0, t, 0.035)
-    } catch {
-      // no-op
-    }
-  }
-
-  /** Fires an explosive WRC Anti-Lag gunshot backfire ('estralo'): sharp metallic crack + deep cannon thump! */
-  triggerEstralo(strength = 1) {
-    if (!this.ctx || !this.master || !this.noiseBuf || !this.clipCurve || this.ctx.state !== 'running') return
-    try {
-      const ctx = this.ctx
-      const now = ctx.currentTime
-      const amp = Math.min(1.35, Math.max(0.35, strength))
-
-      // 1) High-SPL Exhaust Nozzle Crack (overdriven bandpass transient)
-      const nSrc = ctx.createBufferSource()
-      nSrc.buffer = this.noiseBuf
-      nSrc.playbackRate.value = 0.85 + Math.random() * 0.5
-      const bp = ctx.createBiquadFilter()
-      bp.type = 'bandpass'
-      bp.frequency.setValueAtTime(1200 + Math.random() * 1300, now)
-      bp.Q.value = 1.15
-      const shaper = ctx.createWaveShaper()
-      shaper.curve = this.clipCurve
-      const cGain = ctx.createGain()
-      cGain.gain.setValueAtTime(0.001, now)
-      cGain.gain.linearRampToValueAtTime(0.62 * amp, now + 0.002)
-      cGain.gain.exponentialRampToValueAtTime(0.002, now + 0.055 + Math.random() * 0.035)
-      nSrc.connect(bp)
-      bp.connect(shaper)
-      shaper.connect(cGain)
-      cGain.connect(this.master)
-      nSrc.start(now, Math.random() * 0.6, 0.11)
-
-      // 2) Hollow Titanium Pipe Cannon Thump (150 Hz -> 42 Hz pressure wave)
-      const thump = ctx.createOscillator()
-      thump.type = 'triangle'
-      thump.frequency.setValueAtTime(140 + Math.random() * 45, now)
-      thump.frequency.exponentialRampToValueAtTime(38, now + 0.075)
-      const tGain = ctx.createGain()
-      tGain.gain.setValueAtTime(0.55 * amp, now)
-      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085)
-      thump.connect(tGain)
-      tGain.connect(this.master)
-      thump.start(now)
-      thump.stop(now + 0.09)
-    } catch {
-      // no-op
-    }
-  }
-
-  silence() {
-    if (!this.ctx) return
-    try {
-      const t = this.ctx.currentTime
-      this.engGain?.gain.setTargetAtTime(0, t, 0.03)
-      this.turboGain?.gain.setTargetAtTime(0, t, 0.03)
-      this.nitroGain?.gain.setTargetAtTime(0, t, 0.02)
-    } catch {
-      // no-op
-    }
-  }
-}
+import { RallySoundEngine } from './audio'
 
 interface ExhaustPlume {
   group: THREE.Group
@@ -387,13 +210,15 @@ export class DriveController {
   private sparkPool: { mesh: THREE.Mesh; life: number; max: number; vel: THREE.Vector3 }[] = []
   private sparkIdx = 0
   private exhaustLight = new THREE.PointLight(0xff7720, 0, 5.5, 1.5)
-  private audio = new RallyAudio()
+  audio = new RallySoundEngine()
   private flameTimer = 0
   private popBurst = 0
   private alsOverrunTimer = 0
   private nextPopCooldown = 0
   private prevThrottle = 0
+  private prevHandbrake = false
   private prevGear = 1
+  private lightRamp = 0
 
   constructor(private scene: THREE.Scene) {
     this.track.name = 'Rally_ProvingGround'
@@ -573,6 +398,10 @@ export class DriveController {
   cycleCamera(): DriveCam {
     const idx = (CAMS.indexOf(this.camMode) + 1) % CAMS.length
     this.camMode = CAMS[idx]
+    const isCockpit = this.camMode === 'cockpit'
+    this.audio.setInteriorBlend(isCockpit ? 1 : 0)
+    if (isCockpit) this.audio.triggerHeavyImpact(0.55)
+    else this.audio.playSwitchClick()
     return this.camMode
   }
 
@@ -620,8 +449,8 @@ export class DriveController {
     })
     car.suspGroups.forEach((sg) => (sg.position.y = 0))
     if (car.steeringWheel) car.steeringWheel.rotation.set(0, 0, -0.38)
-    car.brakeMat.emissiveIntensity = 2.6
-    car.reverseMat.emissiveIntensity = 0.45
+    car.setEngineLights(0, false)
+    car.reverseMat.emissiveIntensity = 0.25
   }
 
   private attachExhaustFlames(car: BuiltCar) {
@@ -668,8 +497,12 @@ export class DriveController {
   start(car: BuiltCar | null) {
     this.active = true
     this.track.visible = true
+    this.lightRamp = 0
+    this.prevHandbrake = false
     this.resetCar(car)
     if (car) this.attachExhaustFlames(car)
+    this.audio.startEngine(this.camMode === 'cockpit' ? 1 : 0)
+    if (car) car.setEngineLights(1, false)
     window.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('keyup', this.onKeyUp)
   }
@@ -682,7 +515,7 @@ export class DriveController {
     this.plumes.forEach((p) => (p.group.visible = false))
     this.sparkPool.forEach((s) => (s.mesh.visible = false))
     this.exhaustLight.intensity = 0
-    this.audio.silence()
+    this.audio.stopEngine()
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
     if (car) this.syncResetVisuals(car)
@@ -786,6 +619,8 @@ export class DriveController {
       this.heaveVel -= landing * 1.5 * (0.8 + massF * 0.6)
       this.camKickVel -= landing * 4.2
       this.shiftTimer = 0
+      if (landing > 0.42) this.audio.triggerHeavyImpact(landing)
+      else this.audio.triggerBump(landing)
     }
 
     // ------------------------------------------------------------------ driveline state (gears + shift cut)
@@ -794,7 +629,10 @@ export class DriveController {
     let g = 1
     while (g < 6 && absSpd0 > gearMax[g] * 0.92) g++
     if (g !== this.prevGear && absSpd0 > 4) {
-      if (g > this.prevGear) this.shiftTimer = 0.11 + massF * 0.06 // torque cut: you feel every upshift
+      const upshift = g > this.prevGear
+      if (upshift) this.shiftTimer = 0.11 + massF * 0.06 // torque cut: you feel every upshift
+      this.audio.triggerShift(upshift)
+      if (upshift && this.boost > 0.55) this.audio.triggerBov(this.boost)
       this.fireAlsDetonation(1.15, cosY, sinY)
     }
     this.prevGear = g
@@ -1011,9 +849,11 @@ export class DriveController {
       car.steeringWheel.rotation.set(this.steer * 3.2, 0, -0.38)
     }
 
-    // brake & reverse lamps
-    car.brakeMat.emissiveIntensity = braking || (brakeIn > 0 && this.vxLocal > 0.2) ? 8.5 : 2.6
-    car.reverseMat.emissiveIntensity = reversing ? 5.8 : 0.35
+    // headlights, DRLs, brake & reverse lamps (xenon ignition ramp when engine starts!)
+    this.lightRamp = Math.min(1, this.lightRamp + dt * 2.4)
+    const xenonFlash = this.lightRamp < 0.25 ? 1.0 + Math.sin((this.lightRamp / 0.25) * Math.PI) * 0.32 : 1.0
+    car.setEngineLights(this.lightRamp * xenonFlash, braking || (brakeIn > 0 && this.vxLocal > 0.2))
+    car.reverseMat.emissiveIntensity = reversing ? 5.8 : 0.25
 
     // ------------------------------------------------------------------ rpm, gearbox display, boost, WRC Anti-Lag ('Estralo') & Nitro Afterburner
     const absSpd = Math.abs(this.vxLocal)
@@ -1026,10 +866,25 @@ export class DriveController {
     this.rpm = lerp(this.rpm, Math.min(8200, targetRpm), 1 - Math.exp(-dt * (this.shiftTimer > 0 ? 22 : 12)))
     this.boost = lerp(this.boost, this.throttleS > 0.05 || nitroOn ? (nitroOn ? 2.25 : 1.35 * gRatio + 0.3) * (0.4 + 0.6 * Math.max(this.throttleS, nitroOn ? 1 : 0)) : -0.2, 1 - Math.exp(-dt * (3 + (1 - dyn.turbo) * 6)))
 
-    // Detect throttle lift-off / braking overrun at >3400 RPM to arm WRC Anti-Lag Pop & Bang cascade!
-    if (this.prevThrottle > 0.5 && throttle === 0 && this.rpm > 3400) {
-      this.alsOverrunTimer = 0.65
-      this.nextPopCooldown = 0.01
+    // Real sound triggers: throttle stomp blip, handbrake lever pull, turbo BOV flutter, washboard thuds & anti-lag cascade!
+    if (throttle > 0 && this.prevThrottle === 0 && absSpd < 4) {
+      this.audio.triggerBlip(1.0)
+    }
+    if (handbrake && !this.prevHandbrake) {
+      this.audio.triggerHandbrakeLever()
+    }
+    this.prevHandbrake = handbrake
+    if (this.rough > 0.42 && absSpd > 6) {
+      this.audio.triggerBump(this.rough)
+    }
+
+    // Detect throttle lift-off / braking overrun at >3200 RPM to arm WRC Anti-Lag Pop & Bang cascade + Turbo BOV flutter!
+    if (this.prevThrottle > 0.5 && throttle === 0) {
+      if (this.boost > 0.55) this.audio.triggerBov(this.boost)
+      if (this.rpm > 3200) {
+        this.alsOverrunTimer = 0.65
+        this.nextPopCooldown = 0.01
+      }
     }
     if (handbrake && this.rpm > 3200 && this.alsOverrunTimer <= 0.1) {
       this.alsOverrunTimer = 0.32
@@ -1049,7 +904,25 @@ export class DriveController {
       this.nextPopCooldown = 0.07 + Math.random() * 0.075
     }
 
-    this.audio.update(this.rpm, this.throttleS, this.boost, nitroOn)
+    const slipVal = clamp(
+      (Math.abs(this.vzLocal) - 1.4) / 7.5 + (handbrake && absSpd > 3 ? 0.65 : 0) + this.wheelSpin * 0.45,
+      0,
+      1,
+    )
+    this.audio.update({
+      running: true,
+      rpm: this.rpm,
+      throttle: this.throttleS,
+      boost: this.boost,
+      nitro: nitroOn,
+      speedKmh: absSpd * 3.6,
+      slip: slipVal,
+      rough: this.rough,
+      isGravelSurface: kind === 'gravel' || kind === 'mud',
+      interior: this.camMode === 'cockpit' ? 1 : 0,
+      braking,
+      airborne,
+    })
 
     // RPM shift-light bar on the dashboard
     const leds = car.interior.userData.shiftLeds as { mat: THREE.MeshStandardMaterial; t: number }[] | undefined
