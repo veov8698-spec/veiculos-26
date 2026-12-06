@@ -3,6 +3,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg'
 import { barBetween, bentTube, cylBetween, extrudeShape, loft, pchip, roundedRect, slab, type P2, type V3 } from './geo'
 import { makeMaterials, makePaint, type Mats } from './materials'
 import { paintLivery } from './livery'
+import { glassDecalTex } from './tex'
 import { seed } from './tex'
 import type { CarSpec } from './specs'
 import { buildWheel } from './wheel'
@@ -547,16 +548,115 @@ export function buildCar(s: CarSpec): BuiltCar {
       gh.add(mesh(bentTube([[dx, dy, -hwLine], [dx - 0.008, dy + 0.004, 0], [dx, dy, hwLine]], 0.0011, 0.02, 5, 16), defMat, 'Defroster_Wire'))
     }
 
-    // Top windshield motorsport sun-visor banner strip (clean satin black, zero striped carbon!)
-    const wtf = zt(s.xb) - 0.042
-    const wbF = zb(s.xa) - 0.042
-    const y0w = yb(s.xa)
-    const sunA = V(lerp(s.xa, s.xb, 0.82) + 0.005, lerp(y0w, yTop, 0.82), -lerp(wbF, wtf, 0.82))
-    const sunB = V(lerp(s.xa, s.xb, 0.82) + 0.005, lerp(y0w, yTop, 0.82), lerp(wbF, wtf, 0.82))
-    const sunC = V(s.xb + 0.005, yTop, wtf)
-    const sunD = V(s.xb + 0.005, yTop, -wtf)
-    const sunStrip = mesh(panel(sunA, sunB, sunC, sunD, V(1, 0.5, 0), 0.003, 0.012), M.satinBlack, 'Windshield_SunStrip')
-    gh.add(sunStrip)
+    // ---- Printed vinyl on the glass: windshield sun-strip banner + rear banner + crew names + numbers
+    const gcol = { base: s.livery.base, dark: s.livery.dark, a1: s.livery.a1, a2: s.livery.a2, a3: s.livery.a3 }
+    const crews: [string, string][] = [
+      ['R. TORO', 'M. VEGA'], ['L. APEX', 'D. WEBER'], ['K. BENGAL', 'T. RAO'], ['A. FROST', 'N. LUND'], ['G. LEONE', 'P. ROSSI'],
+      ['V. VENOM', 'S. KANE'], ['J. SAND', 'H. KHALID'], ['F. STRADA', 'C. MORO'], ['B. RAMOS', 'E. TORRES'], ['D. DRAKE', 'Y. SATO'],
+    ]
+    const crew = crews[Math.max(0, ['hatch', 'sedan', 'coupe', 'turbo', 'classic', 'wide', 'gravel', 'asphalt', 'mountain', 'proto'].indexOf(s.id))]
+    const sponsors = s.livery.sponsors
+    const mkDecalMat = (map: THREE.Texture, name: string, double = false) => {
+      const dm = new THREE.MeshStandardMaterial({
+        map,
+        transparent: true,
+        roughness: 0.34,
+        metalness: 0,
+        side: double ? THREE.DoubleSide : THREE.FrontSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+        envMapIntensity: 0.9,
+      })
+      dm.name = name
+      return dm
+    }
+    /** sticker on a glass quad (a,b = bottom edge, c,d = top edge) inside parametric window [u0,u1]x[v0,v1];
+     *  `right` is the direction that reads left->right when seen from outside */
+    const glassDecal = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, hint: THREE.Vector3, bulge: number, uv: [number, number, number, number], right: THREE.Vector3, kind: 'sunstrip' | 'names' | 'number' | 'rearstrip', name: string) => {
+      const [u0, u1, v0, v1] = uv
+      const rawN = new THREE.Vector3().crossVectors(b.clone().sub(a), d.clone().sub(a))
+      const flipWinding = rawN.dot(hint) < 0
+      const N = rawN.normalize()
+      if (flipWinding) N.negate()
+      const nu = 18
+      const nv = 4
+      const P = (u: number, v: number) => {
+        const lo = a.clone().lerp(b, u)
+        const hi = d.clone().lerp(c, u)
+        const p = lo.lerp(hi, v)
+        return p.addScaledVector(N, bulge * Math.sin(Math.PI * u) * Math.sin(Math.PI * v) + 0.0058)
+      }
+      const upV = new THREE.Vector3().crossVectors(N, right).normalize()
+      const pts: THREE.Vector3[] = []
+      for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) pts.push(P(lerp(u0, u1, i / nu), lerp(v0, v1, j / nv)))
+      let rMin = Infinity, rMax = -Infinity, uMin = Infinity, uMax = -Infinity
+      pts.forEach((p) => {
+        const r = p.dot(right), uu = p.dot(upV)
+        rMin = Math.min(rMin, r); rMax = Math.max(rMax, r); uMin = Math.min(uMin, uu); uMax = Math.max(uMax, uu)
+      })
+      const wM = rMax - rMin, hM = uMax - uMin
+      const pos: number[] = [], uvs: number[] = [], idx: number[] = []
+      pts.forEach((p) => {
+        pos.push(p.x, p.y, p.z)
+        uvs.push((p.dot(right) - rMin) / wM, (p.dot(upV) - uMin) / hM)
+      })
+      for (let j = 0; j < nv; j++)
+        for (let i = 0; i < nu; i++) {
+          const k = j * (nu + 1) + i
+          if (flipWinding) idx.push(k, k + nu + 2, k + 1, k, k + nu + 1, k + nu + 2)
+          else idx.push(k, k + 1, k + nu + 2, k, k + nu + 2, k + nu + 1)
+        }
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+      geo.setIndex(idx)
+      geo.computeVertexNormals()
+      const tex = glassDecalTex({ w: wM, h: hM, kind, name: s.livery.name, number: s.livery.number, sponsors, colors: gcol, crew })
+      const dm = new THREE.Mesh(geo, mkDecalMat(tex, 'MI_Glass_Vinyl_' + kind, kind === 'sunstrip' || kind === 'rearstrip'))
+      dm.name = name
+      dm.renderOrder = 3
+      dm.castShadow = false
+      gh.add(dm)
+    }
+    // windshield sun-strip (solid vinyl banner on upper windshield) — reads left->right seen from the front
+    {
+      const wbF = zb(s.xa) - 0.035
+      const wtf = zt(s.xb) - 0.035
+      const y0w = yb(s.xa)
+      glassDecal(V(s.xa, y0w, -wbF), V(s.xa, y0w, wbF), V(s.xb, yTop, wtf), V(s.xb, yTop, -wtf), V(1, 0.5, 0), 0.014, [0.025, 0.975, 0.8, 0.995], V(0, 0, -1), 'sunstrip', 'Windshield_SunStrip_Vinyl')
+    }
+    // rear window banner + number
+    {
+      const wbR = zb(s.xd) - 0.035
+      const wtr = zt(s.xc) - 0.035
+      const y0r = yb(s.xd)
+      const A = V(s.xd, y0r, -wbR), B = V(s.xd, y0r, wbR), C = V(s.xc, yTop, wtr), D = V(s.xc, yTop, -wtr)
+      glassDecal(A, B, C, D, V(-1, 0.6, 0), 0.012, [0.03, 0.97, 0.8, 0.995], V(0, 0, 1), 'rearstrip', 'RearWindow_Banner_Vinyl')
+    }
+    // side windows: crew names (front door glass) + big racing number (rear quarter / rear door glass)
+    {
+      for (const sd of [-1, 1]) {
+        sideSegments.forEach(([bf, tf, br, tr], i) => {
+          const A = V(bf, yb(bf), sd * zb(bf)), B = V(br, yb(br), sd * zb(br)), C = V(tr, yTop, sd * zt(tr)), D = V(tf, yTop, sd * zt(tf))
+          const right = V(sd > 0 ? 1 : -1, 0, 0)
+          const side = sd > 0 ? 'R' : 'L'
+          // u: front -> rear. "right" for the outside viewer on +z side is +x (front), so the rear is at the viewer's left.
+          if (i === 0) {
+            // names sit cleanly on the upper rear half of the front door glass, near the B-pillar (xB)
+            glassDecal(A, B, C, D, V(0, 0, sd), 0.006, [0.34, 0.92, 0.66, 0.95], right, 'names', `Glass_Names_${side}`)
+          } else if (i === sideSegments.length - 1) {
+            glassDecal(A, B, C, D, V(0, 0, sd), 0.006, [0.22, 0.82, 0.28, 0.8], right, 'number', `Glass_Number_${side}`)
+          }
+        })
+        if (sideSegments.length === 1) {
+          const [bf, tf, br, tr] = sideSegments[0]
+          const A = V(bf, yb(bf), sd * zb(bf)), B = V(br, yb(br), sd * zb(br)), C = V(tr, yTop, sd * zt(tr)), D = V(tf, yTop, sd * zt(tf))
+          glassDecal(A, B, C, D, V(0, 0, sd), 0.006, [0.62, 0.95, 0.35, 0.8], V(sd > 0 ? 1 : -1, 0, 0), 'number', `Glass_Number_${sd > 0 ? 'R' : 'L'}`)
+        }
+      }
+    }
   }
   // wipers + shark-fin antenna
   {
@@ -600,9 +700,13 @@ export function buildCar(s: CarSpec): BuiltCar {
     driverZ: -0.36,
     seatLow: floorY + 0.17,
   }
-  const interior = buildInterior(M, cabin, { harnessRed: s.harnessRed, seatAccent: s.seatAccent })
+  const interior = buildInterior(M, cabin, { harnessRed: s.harnessRed, seatAccent: s.seatAccent, wheelWrap: s.wheelWrap, ambient: parseInt(s.livery.a1.replace('#', '').slice(0, 6), 16) || 0x1b5be0 })
   root.add(interior)
   const steeringWheel = interior.getObjectByName('Steering_Wheel') ?? null
+  // roof-line suede trims belong to the greenhouse so the roof cut-away hides them too
+  interior.children
+    .filter((o) => o.name.startsWith('Pillar_A_Alcantara') || o.name === 'Roof_Header_Alcantara')
+    .forEach((o) => gh.add(o))
 
   // ============================================================
   // SCULPTED WRC RALLY1 / SHARK / GROUP-A FRONT FASCIA & CURVED CHIN LIP
@@ -1638,7 +1742,12 @@ export function buildCar(s: CarSpec): BuiltCar {
   // ------------------------------------------------------------ QC
   const report = runQc(root, s, wheels, bodyMesh, M, cutMats)
 
-  const shell = [...M.shell, ...cutMats]
+  const decalMats = new Set<THREE.Material>()
+  gh.traverse((o) => {
+    const mm = o as THREE.Mesh
+    if (mm.isMesh && !Array.isArray(mm.material) && mm.material.name.startsWith('MI_Glass_Vinyl')) decalMats.add(mm.material)
+  })
+  const shell = [...M.shell, ...cutMats, ...decalMats]
   const dims = { length: xF - xR, width: s.hwMid * 2, height: s.yr + 0.03, wheelbase: s.wb, track: halfTrackF * 2 }
   const dispose = () => {
     root.traverse((o) => {
@@ -1660,7 +1769,8 @@ export function buildCar(s: CarSpec): BuiltCar {
     interior: { pos: [x0 - 1.18, floorY + 0.94, 0.48], target: [x0 - 0.38, floorY + 0.42, -0.28] },
     interiorTop: { pos: [x0 - 0.35, 2.2, 1.9], target: [x0 - 0.7, floorY + 0.3, -0.15] },
   }
-  anchors.glass = anchors.mirror
+  // glass close-up: front 3/4 from the right so windshield banner, side crew names & reflections all read
+  anchors.glass = { pos: [s.xa + 2.1, s.yr + 0.12, s.hwMid + 1.75], target: [(s.xb + s.xc) / 2 + 0.25, (s.yr + s.beltF) / 2 + 0.02, 0.0] }
   return {
     root,
     spec: s,

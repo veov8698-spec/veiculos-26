@@ -52,6 +52,28 @@ export class DriveController {
   private smokeIdx = 0
   private camPos = new THREE.Vector3(-6.5, 1.85, 0)
   private camTgt = new THREE.Vector3(2, 0.8, 0)
+  private camVel = new THREE.Vector3()
+  private camYaw = 0
+  private camRoll = 0
+  private camKick = 0
+  private camKickVel = 0
+  private camFov = 50
+  private clock = 0
+  private prevCam: DriveCam = 'chase'
+
+  // vehicle dynamics state (weight, load transfer, suspension of the body)
+  axS = 0 // smoothed longitudinal acceleration (m/s², + = speeding up)
+  ayS = 0 // smoothed lateral acceleration (m/s², + = towards the left)
+  pitchVel = 0
+  rollVel = 0
+  heave = 0
+  heaveVel = 0
+  throttleS = 0
+  brakeS = 0
+  shiftTimer = 0
+  wheelSpin = 0
+  private prevBump = 0
+  private rough = 0
   private flameMeshes: THREE.Mesh[] = []
   private flameTimer = 0
   private prevGear = 1
@@ -231,6 +253,22 @@ export class DriveController {
     this.gear = 1
     this.camPos.set(-6.5, 1.85, 0)
     this.camTgt.set(2, 0.8, 0)
+    this.camVel.set(0, 0, 0)
+    this.camYaw = 0
+    this.camRoll = 0
+    this.camKick = 0
+    this.camKickVel = 0
+    this.axS = 0
+    this.ayS = 0
+    this.pitchVel = 0
+    this.rollVel = 0
+    this.heave = 0
+    this.heaveVel = 0
+    this.throttleS = 0
+    this.brakeS = 0
+    this.shiftTimer = 0
+    this.wheelSpin = 0
+    this.prevGear = 1
     if (car) this.syncResetVisuals(car)
   }
 
@@ -291,7 +329,16 @@ export class DriveController {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault()
     this.keys.add(e.code)
     if (e.code === 'KeyC' && !e.repeat) this.cycleCamera()
-    if (e.code === 'KeyR' && !e.repeat) this.pos.set(0, 0, 0), (this.vxLocal = 0), (this.vzLocal = 0), (this.yaw = 0), (this.vy = 0)
+    if (e.code === 'KeyR' && !e.repeat) {
+      this.pos.set(0, 0, 0)
+      this.vxLocal = 0
+      this.vzLocal = 0
+      this.yaw = 0
+      this.yawRate = 0
+      this.vy = 0
+      this.camYaw = 0
+      this.camVel.set(0, 0, 0)
+    }
   }
 
   private onKeyUp = (e: KeyboardEvent) => {
@@ -310,113 +357,239 @@ export class DriveController {
   }
 
   update(dt: number, car: BuiltCar, camera: THREE.PerspectiveCamera, keyLight: THREE.DirectionalLight, contact: THREE.Mesh): Telemetry {
+    dt = Math.min(Math.max(dt, 1 / 240), 1 / 20)
+    this.clock += dt
+    const clamp = THREE.MathUtils.clamp
+    const lerp = THREE.MathUtils.lerp
+    const G = 9.81
+
+    // ------------------------------------------------------------------ car character (weight, power, balance)
+    const dyn = car.spec.dyn
+    const m = dyn.mass
+    const wb = car.spec.wb
+    const aF = wb * (1 - dyn.frontBias) // CG -> front axle
+    const bR = wb * dyn.frontBias // CG -> rear axle
+    const Iz = m * (aF * bR + 0.28) // yaw inertia: heavier / longer cars are lazier to rotate
+    const kind = car.spec.tire.kind
+    const tyreK = kind === 'asphalt' ? 1 : kind === 'gravel' ? 0.86 : kind === 'mud' ? 0.8 : 0.7
+    const mu = 1.2 * dyn.grip * tyreK
+    const Bst = kind === 'asphalt' ? 18 : kind === 'gravel' ? 13 : 12
+    const vTop = dyn.topKmh / 3.6
+    const massF = clamp((m - 1000) / 900, 0, 1)
+
+    // ------------------------------------------------------------------ inputs
     const throttle = this.isDown('KeyW', 'ArrowUp') ? 1 : 0
-    const brakeRev = this.isDown('KeyS', 'ArrowDown') ? 1 : 0
+    const brakeIn = this.isDown('KeyS', 'ArrowDown') ? 1 : 0
     const left = this.isDown('KeyA', 'ArrowLeft') ? 1 : 0
     const right = this.isDown('KeyD', 'ArrowRight') ? 1 : 0
     const handbrake = this.isDown('Space')
     const boostKey = this.isDown('ShiftLeft', 'ShiftRight')
 
-    // Steering with speed-sensitive authority
+    // pedals have inertia: turbo lag + driveline weight
+    const upRate = lerp(12, 4.2, massF * 0.45 + dyn.turbo * 0.55)
+    this.throttleS += (throttle - this.throttleS) * (1 - Math.exp(-dt * (throttle > this.throttleS ? upRate : 16)))
+    this.brakeS += (brakeIn - this.brakeS) * (1 - Math.exp(-dt * (brakeIn > this.brakeS ? 13 : 9)))
+
+    // steering: speed-sensitive lock, rate limited by the mass of the front end, with counter-steer assist in slides
+    const vAbs = Math.abs(this.vxLocal)
+    const maxSteer = Math.max(0.1, dyn.steerLock / (1 + Math.pow(vAbs / 24, 1.5)))
     const steerInput = left - right
-    const maxSteer = THREE.MathUtils.lerp(0.56, 0.26, THREE.MathUtils.clamp(Math.abs(this.vxLocal) / 42, 0, 1))
-    this.steer = THREE.MathUtils.lerp(this.steer, steerInput * maxSteer, 1 - Math.exp(-dt * 10))
+    const beta = vAbs > 5 && this.vxLocal > 0 ? Math.atan2(-this.vzLocal, this.vxLocal) : 0 // body slip angle (left +)
+    const assist = clamp(beta * 0.9, -0.3, 0.3)
+    const steerTarget = clamp(steerInput * maxSteer + assist * (steerInput === 0 ? 1 : 0.7), -dyn.steerLock, dyn.steerLock)
+    const steerRate = (3.4 - massF * 1.4) * (steerInput === 0 ? 1.5 : 1)
+    this.steer += clamp(steerTarget - this.steer, -steerRate * dt, steerRate * dt)
 
-    // Longitudinal AWD Rally1 Hybrid acceleration & braking
-    const topSpeed = boostKey ? 56 : 46 // ~200 km/h with boost
-    let ax = 0
-    let braking = false
-    let reversing = false
-
-    if (throttle > 0) {
-      if (this.vxLocal < -0.5) {
-        ax = 26 // braking from reverse
-        braking = true
-      } else {
-        const boostMult = boostKey ? 1.38 : 1.0
-        const torqueCurve = 1 - Math.pow(Math.max(0, this.vxLocal) / topSpeed, 1.65)
-        ax = 16.5 * boostMult * Math.max(0.12, torqueCurve)
-      }
-    } else if (brakeRev > 0) {
-      if (this.vxLocal > 0.6) {
-        ax = -28
-        braking = true
-      } else {
-        reversing = true
-        ax = -11 * (1 - Math.min(1, Math.abs(this.vxLocal) / 15))
-      }
-    } else {
-      // Engine braking + rolling resistance
-      ax = -this.vxLocal * 0.65 - Math.sign(this.vxLocal) * 0.8
-      if (Math.abs(this.vxLocal) < 0.15) {
-        this.vxLocal = 0
-        ax = 0
-      }
-    }
-
-    if (handbrake && Math.abs(this.vxLocal) > 0.5) {
-      ax -= Math.sign(this.vxLocal) * 11
-      braking = true
-    }
-
-    // Check ground height at car center & 4 wheel corners
+    // ------------------------------------------------------------------ vertical: ramps, landings
     const cosY = Math.cos(this.yaw),
       sinY = Math.sin(this.yaw)
     const centerGround = this.groundHeight(this.pos.x, this.pos.z)
     let airborne = false
-
+    let landing = 0
     this.vy -= 15.5 * dt
     this.pos.y += this.vy * dt
-    let landingImpact = 0
     if (this.pos.y <= centerGround) {
-      if (this.vy < -1.8) landingImpact = Math.min(0.11, -this.vy * 0.014)
+      if (this.vy < -1.8) landing = Math.min(1, -this.vy / 6)
       this.pos.y = centerGround
-      // Launch upward if climbing ramp slope!
       const aheadG = this.groundHeight(this.pos.x + cosY * 0.8, this.pos.z - sinY * 0.8)
       const slopeVy = ((aheadG - centerGround) / 0.8) * this.vxLocal
       this.vy = Math.max(0, slopeVy)
     } else if (this.pos.y > centerGround + 0.08) {
       airborne = true
     }
-
-    const gripMult = airborne ? 0.08 : handbrake ? 0.34 : 1.0
-    this.vxLocal += ax * (airborne ? 0.15 : 1) * dt
-
-    // Bicycle + lateral slip AWD drift model
-    const wb = car.spec.wb
-    if (!airborne && Math.abs(this.vxLocal) > 0.25) {
-      const targetYawRate = (this.vxLocal / wb) * Math.tan(this.steer) * (handbrake ? 1.45 : 1.05)
-      this.yawRate = THREE.MathUtils.lerp(this.yawRate, targetYawRate, 1 - Math.exp(-dt * (handbrake ? 6 : 11)))
-      // Induce lateral drift velocity when handbraking or cornering hard
-      this.vzLocal += this.yawRate * this.vxLocal * (handbrake ? 0.34 : 0.08) * dt
-    } else if (!airborne) {
-      this.yawRate = THREE.MathUtils.lerp(this.yawRate, 0, 1 - Math.exp(-dt * 12))
+    if (landing > 0) {
+      // heavy bodies hit the bump-stops harder and keep bouncing longer
+      this.heaveVel -= landing * 1.5 * (0.8 + massF * 0.6)
+      this.camKickVel -= landing * 4.2
+      this.shiftTimer = 0
     }
-    this.vzLocal *= Math.exp(-dt * (handbrake ? 2.4 : 8.5) * gripMult)
-    this.yaw += this.yawRate * dt
 
-    // Integrate world XZ position (local +x is forward = (cosY, 0, -sinY), local +z is right = (sinY, 0, cosY))
+    // ------------------------------------------------------------------ driveline state (gears + shift cut)
+    const gearMax = [0, 0.2, 0.34, 0.5, 0.67, 0.84, 1.0].map((k) => k * vTop)
+    const absSpd0 = Math.abs(this.vxLocal)
+    let g = 1
+    while (g < 6 && absSpd0 > gearMax[g] * 0.92) g++
+    if (g !== this.prevGear && absSpd0 > 4) {
+      if (g > this.prevGear) this.shiftTimer = 0.11 + massF * 0.06 // torque cut: you feel every upshift
+      this.flameTimer = 0.14
+    }
+    this.prevGear = g
+    this.shiftTimer = Math.max(0, this.shiftTimer - dt)
+
+    // ------------------------------------------------------------------ horizontal dynamics (bicycle model, load transfer, friction circle)
+    const steps = Math.max(1, Math.ceil(dt / 0.008))
+    const h = dt / steps
+    const braking = (brakeIn > 0 && this.vxLocal > 0.6) || (throttle > 0 && this.vxLocal < -0.5)
+    const reversing = brakeIn > 0 && this.vxLocal <= 0.6 && !braking
+    const brk = brakeIn > 0 && this.vxLocal > 0.6 ? this.brakeS : throttle > 0 && this.vxLocal < -0.5 ? 1 : 0
+    const hbOn = handbrake ? 1 : 0
+    const powerW = dyn.power * 745.7 * 0.8 * (boostKey ? 1.22 : 1)
+    const vTopEff = vTop * (boostKey ? 1.07 : 1)
+    const shiftCut = this.shiftTimer > 0 ? 0.12 : 1
+    let axAcc = 0
+    let ayAcc = 0
+    let spinAcc = 0
+    let wVx = 0
+    let wVz = 0
+
+    for (let i = 0; i < steps; i++) {
+      let vx = this.vxLocal
+      let vy = -this.vzLocal // lateral velocity, + = towards the left
+      let r = this.yawRate
+
+      if (airborne) {
+        vx *= Math.exp(-h * 0.04)
+        r *= Math.exp(-h * 0.35)
+      } else {
+        const sgn = vx >= 0 ? 1 : -1
+        // ---- axle loads: static split + longitudinal transfer + aero downforce
+        const dN = (m * this.axS * dyn.cgHeight) / wb
+        const DF = 0.42 * vx * vx
+        const Nf0 = m * G * dyn.frontBias
+        const Nr0 = m * G * (1 - dyn.frontBias)
+        const Nf = Math.max(0.2 * Nf0, Nf0 - dN + DF * 0.42)
+        const Nr = Math.max(0.2 * Nr0, Nr0 + dN + DF * 0.58)
+        // lateral load-transfer penalty (tall cars lose grip when leaning) + tyre load sensitivity
+        const latPen = 1 - 0.16 * (dyn.cgHeight / 0.5) * Math.min(1, Math.abs(this.ayS) / (1.3 * G))
+        const sensF = clamp(1 - 0.1 * (Nf / Nf0 - 1), 0.8, 1.1)
+        const sensR = clamp(1 - 0.1 * (Nr / Nr0 - 1), 0.8, 1.1)
+        const DfL = mu * Nf
+        const DrL = mu * Nr
+        const Df = DfL * sensF * latPen
+        const Dr = DrL * sensR * latPen * (handbrake ? 0.4 : 1)
+
+        // ---- longitudinal forces
+        let FxF = 0
+        let FxR = 0
+        let wantSpin = 0
+        if (brk > 0) {
+          FxF = -sgn * brk * DfL * 0.96
+          FxR = -sgn * brk * DrL * 0.72
+        } else if (reversing) {
+          FxR = -m * 5.4 * brakeIn * (1 - clamp(-vx / 12, 0, 1))
+        } else if (this.throttleS > 0.001 && vx > -0.5) {
+          const lim = clamp((vTopEff - vx) / (0.14 * vTopEff), 0, 1)
+          const Fd = Math.min(m * G * 1.15, ((this.throttleS * powerW) / Math.max(vx, 5.5)) * shiftCut * lim)
+          const capF = DfL * 0.82
+          const capR = DrL * 0.82
+          if (dyn.drive === 'awd') {
+            FxF = Math.min(Fd * 0.38, capF)
+            FxR = Math.min(Fd * 0.62, capR)
+            const left0 = Fd - FxF - FxR
+            if (left0 > 0) {
+              FxF = Math.min(FxF + left0 * 0.4, capF)
+              FxR = Math.min(FxR + left0 * 0.6, capR)
+            }
+            wantSpin = Fd > (capF + capR) * 0.97 ? clamp((Fd - (capF + capR)) / (capF + capR) + 0.5, 0, 1) : 0
+          } else if (dyn.drive === 'rwd') {
+            FxR = Math.min(Fd, capR)
+            wantSpin = Fd > capR * 0.97 ? clamp((Fd - capR) / capR + 0.5, 0, 1) : 0
+          } else {
+            FxF = Math.min(Fd, capF)
+            wantSpin = Fd > capF * 0.97 ? clamp((Fd - capF) / capF + 0.5, 0, 1) : 0
+          }
+        }
+        if (hbOn && Math.abs(vx) > 0.3) FxR += -sgn * DrL * 0.5
+        spinAcc += wantSpin / steps
+        // rolling resistance + engine braking + aero drag
+        const idle = this.throttleS < 0.05 && brk === 0 && !reversing
+        const Fres = -sgn * (0.012 * m * G * (kind === 'gravel' || kind === 'mud' ? 1.2 : 1) + (idle ? m * (0.5 + 0.03 * Math.abs(vx)) : 0) + 0.5 * 1.2 * 0.85 * vx * vx)
+
+        // ---- lateral forces from slip angles
+        const vxe = Math.max(vx, 1.5)
+        const alphaF = Math.atan2(vy + aF * r, vxe) - this.steer
+        const alphaR = Math.atan2(vy - bR * r, vxe)
+        const fyN = (al: number) => Math.sin(1.35 * Math.atan(Bst * al))
+        const circle = (Fx: number, D: number) => Math.max(0.5, Math.sqrt(Math.max(0, 1 - (Fx / (D + 1)) ** 2)))
+        const FyF = -Df * fyN(alphaF) * circle(FxF, DfL)
+        const FyR = -Dr * fyN(alphaR) * circle(FxR, DrL)
+
+        const cd = Math.cos(this.steer),
+          sd = Math.sin(this.steer)
+        const FxFb = FxF * cd - FyF * sd
+        const FyFb = FyF * cd + FxF * sd
+        const Fxt = FxFb + FxR + Fres
+        const Fyt = FyFb + FyR
+        vx += (Fxt / m + r * vy) * h
+        vy += (Fyt / m - r * vx) * h
+        r += ((aF * FyFb - bR * FyR) / Iz) * h
+        axAcc += Fxt / m / steps
+        ayAcc += Fyt / m / steps
+
+        // low speed / reverse: blend into a kinematic bicycle so the car never jitters at a crawl
+        const kin = vx < 0 ? 1 : 1 - clamp((vx - 1.2) / 2.8, 0, 1)
+        if (kin > 0) {
+          const rT = (vx / wb) * Math.tan(this.steer)
+          r += (rT - r) * (1 - Math.exp(-h * 14 * kin))
+          vy *= Math.exp(-h * 10 * kin)
+        }
+        // come to rest cleanly
+        if (idle && Math.abs(vx) < 0.15 && !handbrake) vx = 0
+        if (hbOn && Math.abs(vx) < 0.3) vx = 0
+        r = clamp(r, -2.4, 2.4)
+      }
+      this.vxLocal = vx
+      this.vzLocal = -vy
+      this.yawRate = r
+      this.yaw += r * h
+      const cY = Math.cos(this.yaw),
+        sY = Math.sin(this.yaw)
+      wVx = vx * cY + this.vzLocal * sY
+      wVz = -vx * sY + this.vzLocal * cY
+      this.pos.x = clamp(this.pos.x + wVx * h, -175, 175)
+      this.pos.z = clamp(this.pos.z + wVz * h, -175, 175)
+    }
     const cY = Math.cos(this.yaw),
       sY = Math.sin(this.yaw)
-    const worldVx = this.vxLocal * cY + this.vzLocal * sY
-    const worldVz = -this.vxLocal * sY + this.vzLocal * cY
-    this.pos.x = THREE.MathUtils.clamp(this.pos.x + worldVx * dt, -175, 175)
-    this.pos.z = THREE.MathUtils.clamp(this.pos.z + worldVz * dt, -175, 175)
+    this.wheelSpin = lerp(this.wheelSpin, spinAcc, 1 - Math.exp(-dt * 12))
+    const fk = 1 - Math.exp(-dt * 7)
+    this.axS += ((airborne ? 0 : axAcc) - this.axS) * fk
+    this.ayS += ((airborne ? 0 : ayAcc) - this.ayS) * fk
 
-    // Dynamic chassis pitch (nose dive on braking, rear squat on launch) & cornering roll!
-    const latAccel = this.yawRate * this.vxLocal
-    const targetPitch = airborne ? THREE.MathUtils.clamp(-this.vy * 0.025, -0.12, 0.12) : THREE.MathUtils.clamp(-ax * 0.0024, -0.045, 0.05)
-    const targetRoll = airborne ? 0 : THREE.MathUtils.clamp(-latAccel * 0.0038, -0.065, 0.065)
-    this.pitch = THREE.MathUtils.lerp(this.pitch, targetPitch, 1 - Math.exp(-dt * 9))
-    this.roll = THREE.MathUtils.lerp(this.roll, targetRoll, 1 - Math.exp(-dt * 9))
+    // ------------------------------------------------------------------ body motion: pitch / roll / heave as damped springs
+    const axG = this.axS / G
+    const ayG = this.ayS / G
+    const pitchT = airborne ? clamp(-this.vy * 0.02, -0.12, 0.12) : clamp(-axG * dyn.pitchGain * 1.7, -0.1, 0.1) // nose up under power
+    const rollT = airborne ? 0 : clamp(ayG * dyn.rollGain * 1.7, -0.13, 0.13) // leans to the OUTSIDE of the turn
+    const wBody = 2 * Math.PI * lerp(2.5, 1.55, massF)
+    const zeta = 0.4 + massF * 0.06
+    this.pitchVel += (wBody * wBody * (pitchT - this.pitch) - 2 * zeta * wBody * this.pitchVel) * dt
+    this.pitch += this.pitchVel * dt
+    this.rollVel += (wBody * wBody * (rollT - this.roll) - 2 * zeta * wBody * this.rollVel) * dt
+    this.roll += this.rollVel * dt
+    const wH = 2 * Math.PI * 1.9
+    const heaveT = airborne ? 0.025 : this.prevBump * 0.5
+    this.heaveVel += (wH * wH * (heaveT - this.heave) - 2 * 0.3 * wH * this.heaveVel) * dt
+    this.heave = clamp(this.heave + this.heaveVel * dt, -0.14, 0.07)
 
-    // Apply chassis transform (Y = yaw, Z = -pitch because +x is forward so nose-up rotates +Z, X = roll)
-    car.root.position.set(this.pos.x, this.pos.y - landingImpact, this.pos.z)
+    // chassis transform (Y = yaw, Z = -pitch because +x is forward so nose-up rotates +Z, X = roll)
+    car.root.position.set(this.pos.x, this.pos.y + this.heave, this.pos.z)
     car.root.rotation.order = 'YZX'
     car.root.rotation.set(this.roll, this.yaw, -this.pitch)
 
-    // 4-Wheel Independent Suspension Travel + Wheel Spin + Steering!
+    // ------------------------------------------------------------------ wheels: planted on the ground while the body moves over them
     const wheelOmega = this.vxLocal / car.spec.tire.R
+    let bumpSum = 0
     car.wheels.forEach((w, idx) => {
       const lx = w.position.x,
         lz = w.position.z
@@ -424,54 +597,60 @@ export class DriveController {
       const wz = this.pos.z - lx * sY + lz * cY
       const whGround = this.groundHeight(wx, wz)
       const restY = w.userData.restY ?? car.spec.tire.R
+      bumpSum += whGround - centerGround
 
       let suspTravel = 0
       if (airborne) {
-        suspTravel = -0.065 // full rally coilover droop in mid-air!
+        suspTravel = -0.08 // full coilover droop in mid-air
       } else {
-        const localBump = whGround - this.pos.y
-        suspTravel = THREE.MathUtils.clamp(localBump + landingImpact * 0.8, -0.06, 0.095)
+        // compensate body pitch / roll / heave so tyres stay on the ground: dive & lean become visible suspension travel
+        const comp = whGround - this.pos.y - this.heave + lx * this.pitch + lz * this.roll
+        suspTravel = clamp(comp, -0.1, 0.12)
       }
-      w.position.y = THREE.MathUtils.lerp(w.position.y, restY + suspTravel, 1 - Math.exp(-dt * 22))
+      w.position.y = lerp(w.position.y, restY + suspTravel, 1 - Math.exp(-dt * 26))
       if (car.suspGroups[idx]) car.suspGroups[idx].position.y = (w.position.y - restY) * 0.6
 
       if (w.userData.isFront) w.rotation.y = this.steer
       const sd = w.userData.side ?? 1
-      w.userData.spin.rotation.z -= sd * wheelOmega * dt
+      const driven = dyn.drive === 'awd' || (dyn.drive === 'rwd' && idx >= 2) || (dyn.drive === 'fwd' && idx < 2)
+      const omega = wheelOmega * (driven ? 1 + this.wheelSpin * 1.8 : 1) * (this.vxLocal >= 0 ? 1 : 1)
+      w.userData.spin.rotation.z -= sd * omega * dt
 
-      // Spawn drift / gravel smoke on rear wheels when drifting or launching hard
-      if (!airborne && idx >= 2 && (Math.abs(this.vzLocal) > 2.2 || (throttle > 0 && Math.abs(this.vxLocal) < 7 && Math.random() < 0.45))) {
+      if (!airborne && idx >= 2 && (Math.abs(this.vzLocal) > 2.2 || (this.wheelSpin > 0.35 && Math.abs(this.vxLocal) < 24 && Math.random() < 0.5) || (handbrake && Math.abs(this.vxLocal) > 6 && Math.random() < 0.5))) {
         this.spawnSmoke(wx, whGround, wz, handbrake ? 1.45 : 1.0)
       }
     })
+    const bumpAvg = bumpSum / Math.max(1, car.wheels.length)
+    this.prevBump = bumpAvg
+    this.rough = lerp(this.rough, clamp(Math.abs(bumpAvg - this.prevBump * 0) * 6, 0, 1) * (Math.abs(this.vxLocal) > 2 ? 1 : 0), 1 - Math.exp(-dt * 10))
 
-    // Rotate interior steering wheel live!
+    // interior steering wheel turns live (rack ratio ~ 3.2) — scaled with road-wheel angle
     if (car.steeringWheel) {
       car.steeringWheel.rotation.order = 'ZXY'
       car.steeringWheel.rotation.set(this.steer * 3.2, 0, -0.38)
     }
 
-    // Update brake & reverse LED intensities
-    car.brakeMat.emissiveIntensity = braking ? 8.5 : 2.6
+    // brake & reverse lamps
+    car.brakeMat.emissiveIntensity = braking || (brakeIn > 0 && this.vxLocal > 0.2) ? 8.5 : 2.6
     car.reverseMat.emissiveIntensity = reversing ? 5.8 : 0.35
 
-    // 6-Speed Sequential Transmission + RPM + Anti-Lag Exhaust Backfire Flames!
+    // ------------------------------------------------------------------ rpm, gearbox display, boost, flames
     const absSpd = Math.abs(this.vxLocal)
-    const gearMax = [0, 10, 17, 25, 33, 41, 56]
-    let g = 1
-    while (g < 6 && absSpd > gearMax[g] * 0.92) g++
-    if (g !== this.prevGear && absSpd > 6) {
-      this.flameTimer = 0.14 // ALS shift pop!
-      this.prevGear = g
-    }
+    this.gear = reversing || this.vxLocal < -0.3 ? -1 : absSpd < 0.3 && throttle === 0 ? 0 : g
     if (boostKey && throttle > 0 && Math.random() < 0.25) this.flameTimer = 0.08
-    this.gear = reversing ? -1 : absSpd < 0.3 && throttle === 0 ? 0 : g
-
     const gLow = g > 1 ? gearMax[g - 1] * 0.65 : 0
-    const gRatio = THREE.MathUtils.clamp((absSpd - gLow) / Math.max(4, gearMax[g] - gLow), 0, 1)
-    const targetRpm = throttle > 0 && absSpd < 1 ? 4800 : 1200 + gRatio * 6600 + (boostKey && throttle > 0 ? 500 : 0)
-    this.rpm = THREE.MathUtils.lerp(this.rpm, Math.min(8200, targetRpm), 1 - Math.exp(-dt * 14))
-    this.boost = THREE.MathUtils.lerp(this.boost, throttle > 0 ? (boostKey ? 2.1 : 1.35 * gRatio + 0.3) : -0.2, 1 - Math.exp(-dt * 8))
+    const gRatio = clamp((absSpd - gLow) / Math.max(4, gearMax[g] - gLow), 0, 1)
+    const shiftDip = this.shiftTimer > 0 ? -1700 : 0
+    const targetRpm = throttle > 0 && absSpd < 1 ? 4800 : 1200 + gRatio * 6600 + (boostKey && throttle > 0 ? 500 : 0) + this.wheelSpin * 900 + shiftDip
+    this.rpm = lerp(this.rpm, Math.min(8200, targetRpm), 1 - Math.exp(-dt * (this.shiftTimer > 0 ? 22 : 12)))
+    this.boost = lerp(this.boost, this.throttleS > 0.05 ? (boostKey ? 2.1 : 1.35 * gRatio + 0.3) * (0.4 + 0.6 * this.throttleS) : -0.2, 1 - Math.exp(-dt * (3 + (1 - dyn.turbo) * 6)))
+
+    // RPM shift-light bar on the dashboard
+    const leds = car.interior.userData.shiftLeds as { mat: THREE.MeshStandardMaterial; t: number }[] | undefined
+    if (leds) {
+      const lit = clamp((this.rpm - 5200) / 2800, 0, 1)
+      leds.forEach((l) => (l.mat.emissiveIntensity = lit >= l.t - 0.05 ? 3.2 : 0.04))
+    }
 
     if (this.flameTimer > 0) {
       this.flameTimer -= dt
@@ -484,7 +663,7 @@ export class DriveController {
       this.flameMeshes.forEach((f) => (f.visible = false))
     }
 
-    // Update smoke particles
+    // smoke particles
     for (const p of this.smokePool) {
       if (p.life <= 0) continue
       p.life += dt
@@ -499,11 +678,11 @@ export class DriveController {
       ;(p.mesh.material as THREE.MeshBasicMaterial).opacity = 0.42 * (1 - u)
     }
 
-    // Keep car-local triplanar livery shader 100% locked to bodywork!
+    // keep car-local triplanar livery shader locked to bodywork
     car.root.updateMatrixWorld(true)
     car.paint.userData.uniforms.uCarInv.value.copy(car.root.matrixWorld).invert()
 
-    // Move directional shadow frustum & contact shadow along with the car
+    // shadow frustum / contact shadow follow the car
     keyLight.position.set(this.pos.x + 5, this.pos.y + 9, this.pos.z + 4.5)
     keyLight.target.position.set(this.pos.x, this.pos.y, this.pos.z)
     keyLight.target.updateMatrixWorld()
@@ -511,45 +690,21 @@ export class DriveController {
     contact.rotation.z = this.yaw
     contact.visible = !airborne
 
-    // Update selected driving camera
-    const desiredPos = new THREE.Vector3()
-    const desiredTgt = new THREE.Vector3()
-    if (this.camMode === 'chase') {
-      const localOff = new THREE.Vector3(-5.8, 1.72, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw - this.yawRate * 0.08)
-      desiredPos.copy(this.pos).add(localOff)
-      desiredTgt.copy(this.pos).add(new THREE.Vector3(cY * 1.8, 0.82, -sY * 1.8))
-      camera.fov = THREE.MathUtils.lerp(camera.fov, 44 + Math.min(12, absSpd * 0.22), 1 - Math.exp(-dt * 6))
-      camera.updateProjectionMatrix()
-      this.camPos.lerp(desiredPos, 1 - Math.exp(-dt * 9))
-      this.camTgt.lerp(desiredTgt, 1 - Math.exp(-dt * 14))
-    } else if (this.camMode === 'low') {
-      const localOff = new THREE.Vector3(-4.35, 0.92, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw - this.yawRate * 0.1)
-      desiredPos.copy(this.pos).add(localOff)
-      desiredTgt.copy(this.pos).add(new THREE.Vector3(cY * 2.2, 0.65, -sY * 2.2))
-      camera.fov = 50
-      camera.updateProjectionMatrix()
-      this.camPos.lerp(desiredPos, 1 - Math.exp(-dt * 11))
-      this.camTgt.lerp(desiredTgt, 1 - Math.exp(-dt * 16))
-    } else if (this.camMode === 'suspension') {
-      // Action wheel & coilover suspension camera!
-      const localOff = new THREE.Vector3(car.spec.wb * 0.5 - 1.55, 0.52, car.spec.hwF + 1.05).applyEuler(car.root.rotation)
-      const localLook = new THREE.Vector3(car.spec.wb * 0.5, car.spec.tire.R + 0.08, car.spec.hwF * 0.75).applyEuler(car.root.rotation)
-      this.camPos.copy(car.root.position).add(localOff)
-      this.camTgt.copy(car.root.position).add(localLook)
-      camera.fov = 46
-      camera.updateProjectionMatrix()
-    } else {
-      // 1st-person Driver Cockpit camera!
-      const driverLocal = new THREE.Vector3(car.spec.xa - 0.84, car.spec.y0 + 0.96, -0.36).applyEuler(car.root.rotation)
-      const lookLocal = new THREE.Vector3(car.spec.xa + 8.0, car.spec.y0 + 0.82, -0.36 - this.steer * 2.2).applyEuler(car.root.rotation)
-      this.camPos.copy(car.root.position).add(driverLocal)
-      this.camTgt.copy(car.root.position).add(lookLocal)
-      camera.fov = 66
-      camera.near = 0.04
-      camera.updateProjectionMatrix()
-    }
-    camera.position.copy(this.camPos)
-    camera.lookAt(this.camTgt)
+    // ------------------------------------------------------------------ CINEMATIC CAMERA
+    this.updateCamera(dt, car, camera, {
+      absSpd,
+      speedN: clamp(absSpd / vTop, 0, 1),
+      axN: clamp(this.axS / 10, -1, 1),
+      ayN: clamp(this.ayS / 14, -1, 1),
+      beta,
+      wVx,
+      wVz,
+      boosting: boostKey && throttle > 0,
+      braking: brk > 0.3,
+      airborne,
+      cY,
+      sY,
+    })
 
     return {
       speedKmh: Math.round(absSpd * 3.6),
@@ -559,6 +714,115 @@ export class DriveController {
       drifting: !airborne && Math.abs(this.vzLocal) > 2.2,
       airborne,
       cam: this.camMode,
+    }
+  }
+
+  private updateCamera(
+    dt: number,
+    car: BuiltCar,
+    camera: THREE.PerspectiveCamera,
+    s: { absSpd: number; speedN: number; axN: number; ayN: number; beta: number; wVx: number; wVz: number; boosting: boolean; braking: boolean; airborne: boolean; cY: number; sY: number },
+  ) {
+    const clamp = THREE.MathUtils.clamp
+    const lerp = THREE.MathUtils.lerp
+    const t = this.clock
+    const mode = this.camMode
+    if (mode !== this.prevCam) {
+      this.prevCam = mode
+      this.camVel.set(0, 0, 0)
+      this.camYaw = this.yaw
+      this.camPos.copy(this.pos).add(new THREE.Vector3(-5, 1.6, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw))
+    }
+    const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+
+    // camera kick spring (landings, kerbs)
+    this.camKickVel += (-130 * this.camKick - 15 * this.camKickVel) * dt
+    this.camKick += this.camKickVel * dt
+
+    // layered shake: handheld drift + engine/road buzz + roughness
+    const buzz = 0.0025 + 0.014 * s.speedN * s.speedN + (s.boosting ? 0.006 : 0) + this.rough * 0.03
+    const shx = (Math.sin(t * 37.1) + 0.7 * Math.sin(t * 23.7 + 1.2)) * buzz
+    const shy = (Math.sin(t * 41.3 + 0.4) + 0.7 * Math.sin(t * 19.1 + 2.1)) * buzz
+    const hhx = Math.sin(t * 0.83) * 0.5 + Math.sin(t * 1.93 + 0.7) * 0.3
+    const hhy = Math.sin(t * 1.07 + 1.1) * 0.5 + Math.sin(t * 2.31) * 0.25
+    const hand = 0.01 + 0.03 * s.speedN
+    const shakeRoll = (Math.sin(t * 0.9 + 0.3) * 0.5 + Math.sin(t * 2.2) * 0.25) * 0.006 * (0.4 + s.speedN) + shx * 0.35
+
+    let fovT = 50
+    let rollT = 0
+    let looked = false
+
+    if (mode === 'chase' || mode === 'low') {
+      const low = mode === 'low'
+      // the camera swings behind the car: follows heading blended with direction of travel (so drifts look huge)
+      const yawT = this.yaw + s.beta * 0.5 + this.yawRate * 0.1
+      this.camYaw += wrapPi(yawT - this.camYaw) * (1 - Math.exp(-dt * (low ? 4.2 : 3.0)))
+      const cyw = Math.cos(this.camYaw),
+        syw = Math.sin(this.camYaw)
+      const fwd = new THREE.Vector3(cyw, 0, -syw)
+      const rgt = new THREE.Vector3(syw, 0, cyw)
+      const back = low ? lerp(4.1, 5.3, s.speedN) : lerp(5.6, 7.3, s.speedN)
+      const height = low ? 0.86 + 0.1 * s.speedN : 1.5 + 0.24 * s.speedN
+      const desired = new THREE.Vector3()
+        .copy(this.pos)
+        .addScaledVector(fwd, -(back + s.axN * (low ? 0.4 : 0.8))) // lag back when accelerating, close in when braking
+        .addScaledVector(rgt, s.ayN * 0.55 - s.beta * 0.9)
+      desired.y = this.pos.y + height - s.axN * 0.08
+
+      const K = low ? 72 : 46
+      const C = 2 * Math.sqrt(K) * 0.85
+      const Ky = 95
+      const Cy = 2 * Math.sqrt(Ky) * 0.9
+      const ax = K * (desired.x - this.camPos.x) + C * (s.wVx - this.camVel.x)
+      const az = K * (desired.z - this.camPos.z) + C * (s.wVz - this.camVel.z)
+      const ay = Ky * (desired.y - this.camPos.y) + Cy * (this.vy - this.camVel.y)
+      this.camVel.x += ax * dt
+      this.camVel.y += ay * dt
+      this.camVel.z += az * dt
+      this.camPos.addScaledVector(this.camVel, dt)
+      if (this.camPos.distanceTo(desired) > 14) {
+        this.camPos.copy(desired)
+        this.camVel.set(0, 0, 0)
+      }
+      this.camPos.y = Math.max(this.camPos.y, 0.28)
+
+      const lead = 2.0 + s.speedN * 3.4
+      const tgtD = new THREE.Vector3(this.pos.x + s.cY * lead - rgt.x * this.yawRate * 0.35, this.pos.y + (low ? 0.62 : 0.92), this.pos.z - s.sY * lead - rgt.z * this.yawRate * 0.35)
+      this.camTgt.lerp(tgtD, 1 - Math.exp(-dt * (low ? 10 : 7)))
+
+      fovT = (low ? 54 : 47) + s.speedN * (low ? 14 : 16) + (s.boosting ? 5 : 0) - (s.braking ? 2 : 0)
+      rollT = s.ayN * (low ? 0.045 : 0.032) + clamp(-s.beta * 0.06, -0.05, 0.05) // banks into the corner
+
+      camera.near = 0.1
+      camera.position.set(this.camPos.x + hhx * hand + shx, this.camPos.y + hhy * hand * 0.7 + shy + this.camKick, this.camPos.z + hhx * hand * 0.5)
+    } else if (mode === 'suspension') {
+      const localOff = new THREE.Vector3(car.spec.wb * 0.5 - 1.55, 0.52, car.spec.hwF + 1.05).applyEuler(car.root.rotation)
+      const localLook = new THREE.Vector3(car.spec.wb * 0.5, car.spec.tire.R + 0.08, car.spec.hwF * 0.75).applyEuler(car.root.rotation)
+      this.camPos.copy(car.root.position).add(localOff)
+      this.camTgt.copy(car.root.position).add(localLook)
+      fovT = 46 + s.speedN * 6
+      camera.near = 0.1
+      camera.position.set(this.camPos.x + shx, this.camPos.y + shy + this.camKick * 0.5, this.camPos.z)
+    } else {
+      // driver's eyes: head sways with G-forces, eyes look into the corner
+      const head = new THREE.Vector3(car.spec.xa - 0.84 - s.axN * 0.03, car.spec.y0 + 0.96 + this.camKick * 0.25 + shy * 0.4, -0.36 + s.ayN * 0.03)
+      const driverLocal = head.applyEuler(car.root.rotation)
+      const lookLocal = new THREE.Vector3(car.spec.xa + 8.0, car.spec.y0 + 0.82, -0.36 - this.steer * 2.2 + s.ayN * 0.9).applyEuler(car.root.rotation)
+      this.camPos.copy(car.root.position).add(driverLocal)
+      this.camTgt.copy(car.root.position).add(lookLocal)
+      fovT = 66 + s.speedN * 6 + (s.boosting ? 3 : 0)
+      rollT = -car.root.rotation.x * 0.45 // head partly compensates body roll
+      camera.near = 0.04
+      camera.position.set(this.camPos.x + shx * 0.5, this.camPos.y, this.camPos.z)
+    }
+    looked = true
+    this.camFov = lerp(this.camFov, fovT, 1 - Math.exp(-dt * 3))
+    camera.fov = this.camFov
+    camera.updateProjectionMatrix()
+    this.camRoll = lerp(this.camRoll, rollT, 1 - Math.exp(-dt * 4))
+    if (looked) {
+      camera.lookAt(this.camTgt)
+      camera.rotateZ(this.camRoll + shakeRoll)
     }
   }
 }

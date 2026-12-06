@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Mats } from './materials'
 import { barBetween, bentTube, cylBetween, extrudeShape, roundedRect, v3, type V3 } from './geo'
-import { labelTex, screenTex } from './tex'
+import { labelTex, screenTex, wrapFilmTex } from './tex'
 
 export interface Cabin {
   x0: number // front of cabin cavity (firewall)
@@ -187,7 +187,7 @@ function harness(M: Mats, seatX: number, seatY: number, z: number, barY: number,
   return g
 }
 
-function steeringWheel(M: Mats): THREE.Group {
+function steeringWheel(M: Mats, wrap?: string, accentHex = '#1b5be0'): THREE.Group {
   const g = new THREE.Group()
   g.name = 'SteeringWheel'
   const R = 0.14
@@ -200,20 +200,38 @@ function steeringWheel(M: Mats): THREE.Group {
     pts.push(new THREE.Vector3(0, y, z))
   }
   const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.2)
-  const rim = mesh(new THREE.TubeGeometry(curve, 120, 0.0165, 16, true), M.gripSuede, 'Wheel_Grip_Suede')
+  // full-grain leather rim (pebbled grain + subtle sheen)
+  const rim = mesh(new THREE.TubeGeometry(curve, 160, 0.0168, 20, true), M.wheelLeather, 'Wheel_Grip_Leather')
   g.add(rim)
-  // perforated leather inserts (carbon) + yellow 12 o'clock marker
+  // perforated leather insert zones at 9 & 3 o'clock + thumb ridges
+  for (const side of [-1, 1]) {
+    const arcPts: THREE.Vector3[] = []
+    for (let k = 0; k <= 14; k++) {
+      const a = side * (Math.PI / 2) + (k / 14 - 0.5) * 0.9
+      arcPts.push(new THREE.Vector3(0, Math.cos(a) * R, Math.sin(a) * R * 1.02))
+    }
+    const arc = new THREE.CatmullRomCurve3(arcPts, false, 'catmullrom', 0.2)
+    g.add(mesh(new THREE.TubeGeometry(arc, 40, 0.01745, 18, false), M.wheelPerf, 'Wheel_Grip_Perforated'))
+  }
+  // 12 o'clock centre marker (yellow with white stripe)
   const mark = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.slice(-3).concat(pts.slice(0, 4))), 16, 0.0172, 14, false)
   g.add(mesh(mark, M.extinguisher, 'Wheel_TopMarker'))
-  // inner stitch ring
-  const stitchPts = pts.map((p) => new THREE.Vector3(-0.0168, p.y * 0.985, p.z * 0.985))
-  g.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stitchPts, true), 140, 0.0013, 4, true), M.thread, 'Wheel_Stitching'))
-  // spokes (carbon) - 3 spoke
+  const markStripe = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.slice(-1).concat(pts.slice(0, 2))), 8, 0.0176, 12, false)
+  g.add(mesh(markStripe, M.thread, 'Wheel_TopMarker_Stripe'))
+  // contrast double stitching on both flanks of the rim
+  for (const [off, rr] of [[-0.0175, 0.985], [-0.0161, 1.0]] as [number, number][]) {
+    const stitchPts = pts.map((p) => new THREE.Vector3(off, p.y * rr, p.z * rr))
+    g.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(stitchPts, true), 220, 0.0011, 4, true), M.thread, 'Wheel_Stitching'))
+  }
+  // spokes (carbon + leather skinned lower spoke)
   const spokeMat = M.carbonDash
   for (const sz of [-1, 1]) {
     const sp = mesh(new THREE.BoxGeometry(0.012, 0.036, R * 0.9), spokeMat, 'Wheel_Spoke')
     sp.position.set(0, -0.004, sz * (R * 0.5 + 0.03))
     g.add(sp)
+    const skin = mesh(new THREE.BoxGeometry(0.004, 0.03, R * 0.62), M.wheelLeather, 'Wheel_Spoke_Leather')
+    skin.position.set(-0.0075, -0.004, sz * (R * 0.5 + 0.045))
+    g.add(skin)
   }
   const spB = mesh(new THREE.BoxGeometry(0.012, 0.1, 0.05), spokeMat, 'Wheel_Spoke_Bottom')
   spB.position.set(0, -0.075, 0)
@@ -229,7 +247,7 @@ function steeringWheel(M: Mats): THREE.Group {
   ring.rotation.y = Math.PI / 2
   ring.position.x = -0.017
   g.add(ring)
-  const horn = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.01, 28), M.leather, 'Wheel_Horn')
+  const horn = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.01, 28), M.wheelLeather, 'Wheel_Horn')
   horn.rotation.z = Math.PI / 2
   horn.position.x = -0.016
   g.add(horn)
@@ -250,6 +268,32 @@ function steeringWheel(M: Mats): THREE.Group {
   qr.rotation.z = Math.PI / 2
   qr.position.x = 0.03
   g.add(qr)
+
+  // ---------- factory protective plastic cover, still on the wheel, with printed lettering
+  if (wrap) {
+    const film = M.wrapFilmBase.clone()
+    film.name = 'MI_Wheel_PlasticWrap_Printed'
+    film.map = wrapFilmTex(wrap, accentHex)
+    film.opacity = 1
+    film.color.set(0xffffff)
+    film.needsUpdate = true
+    const cover = new THREE.Mesh(new THREE.TubeGeometry(curve, 240, 0.0196, 20, true), film)
+    cover.name = 'Wheel_PlasticWrap'
+    cover.renderOrder = 4
+    cover.castShadow = false
+    g.add(cover)
+    // loose clear film over the spokes / hub
+    const sheet = mesh(new THREE.BoxGeometry(0.03, 0.082, R * 2 * 0.74), M.wrapFilmBase, 'Wheel_PlasticWrap_Hub')
+    sheet.position.set(-0.012, -0.01, 0)
+    sheet.renderOrder = 4
+    sheet.castShadow = false
+    g.add(sheet)
+    // tape seam + tear-off tab at the bottom
+    const tab = mesh(new THREE.BoxGeometry(0.002, 0.034, 0.05), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }), 'Wheel_PlasticWrap_Tab')
+    tab.position.set(-0.0215, -0.118, 0.04)
+    tab.rotation.x = 0.35
+    g.add(tab)
+  }
   return g
 }
 
@@ -339,7 +383,7 @@ function switchPanel(M: Mats, n: number): THREE.Group {
   return g
 }
 
-export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; seatAccent: number }): THREE.Group {
+export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; seatAccent: number; wheelWrap?: string; ambient?: number }): THREE.Group {
   const root = new THREE.Group()
   root.name = 'Interior'
   const accent = new THREE.MeshStandardMaterial({ color: opts.seatAccent, roughness: 0.9, bumpMap: M.seatFabric.bumpMap, bumpScale: 1.4, envMapIntensity: 0.4 })
@@ -529,6 +573,150 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
   sp2.rotation.set(0, 0, -0.1)
   root.add(sp2)
 
+  // ======================================================================
+  // DYNAMIC FRONT-OF-CABIN UPGRADE: stitched leather dash skin, carbon sweep with ambient light,
+  // alcantara A-pillars, shift-light bar, centre media display, passenger grab handle
+  // ======================================================================
+  {
+    const ambCol = new THREE.Color(opts.ambient ?? 0x1b5be0)
+    const ledMat = (intensity = 2.4) => {
+      const m = M.ledAmbient.clone()
+      m.emissive = ambCol.clone()
+      m.emissiveIntensity = intensity
+      m.name = 'MI_Ambient_LED'
+      return m
+    }
+    const dashW = c.hw * 2 - 0.1
+
+    // 1) leather-skinned upper dash (driver + passenger zones) split by a carbon centre rib
+    const skinDepth = 0.3
+    for (const [zc, zw, tag] of [
+      [-(c.hw * 0.5 - 0.02), c.hw - 0.2, 'Driver'],
+      [c.hw * 0.5 - 0.02, c.hw - 0.2, 'Passenger'],
+    ] as [number, number, string][]) {
+      const sk = extrudeShape(roundedRect(skinDepth, zw, 0.05), 0.012, 0.007, 8)
+      sk.rotateX(-Math.PI / 2)
+      const skin = mesh(sk, M.dashLeather, `Dash_LeatherSkin_${tag}`)
+      skin.position.set(x0 - 0.16, dh + 0.027, zc)
+      root.add(skin)
+      // double contrast stitch along the skin edge
+      for (const inset of [0.018, 0.03]) {
+        const hz = zw / 2 - inset
+        const hx = skinDepth / 2 - inset
+        const sp: V3[] = [
+          [x0 - 0.16 - hx, dh + 0.0415, zc - hz],
+          [x0 - 0.16 + hx, dh + 0.0415, zc - hz],
+          [x0 - 0.16 + hx, dh + 0.0415, zc + hz],
+          [x0 - 0.16 - hx, dh + 0.0415, zc + hz],
+          [x0 - 0.16 - hx, dh + 0.0415, zc - hz],
+        ]
+        root.add(mesh(bentTube(sp, 0.0013, 0.03, 4, 90), opts.harnessRed ? M.harnessRed : M.thread, `Dash_Stitch_${tag}`))
+      }
+    }
+    const rib = mesh(new THREE.BoxGeometry(skinDepth, 0.02, 0.07), M.carbonGloss, 'Dash_CarbonRib')
+    rib.position.set(x0 - 0.16, dh + 0.03, 0)
+    root.add(rib)
+
+    // 2) swooping carbon trim across the lower dash face, with a glowing ambient LED line below it
+    {
+      const sw = new THREE.Shape()
+      const hz = dashW / 2 - 0.04
+      const N = 28
+      for (let i = 0; i <= N; i++) {
+        const u = i / N
+        const z = -hz + 2 * hz * u
+        const y = 0.022 + 0.014 * Math.sin(u * Math.PI * 2 + 0.6) + 0.02 * Math.pow(Math.abs(u - 0.5) * 2, 2)
+        if (i === 0) sw.moveTo(z, y)
+        else sw.lineTo(z, y)
+      }
+      for (let i = N; i >= 0; i--) {
+        const u = i / N
+        const z = -hz + 2 * hz * u
+        sw.lineTo(z, -0.022 + 0.01 * Math.sin(u * Math.PI * 2 + 0.6))
+      }
+      const swg = new THREE.ExtrudeGeometry(sw, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 2, curveSegments: 6 })
+      swg.rotateY(-Math.PI / 2) // shape x -> z across the cabin, extrusion -> x
+      swg.translate(-0.006, 0, 0)
+      const swoosh = mesh(swg, M.carbonGloss, 'Dash_CarbonSweep')
+      swoosh.position.set(x0 - 0.446, dh - 0.168, 0)
+      swoosh.rotation.z = 0.12
+      root.add(swoosh)
+      const led = mesh(new THREE.BoxGeometry(0.006, 0.006, dashW - 0.1), ledMat(2.6), 'Dash_AmbientLED')
+      led.position.set(x0 - 0.458, dh - 0.2, 0)
+      led.rotation.z = 0.12
+      led.castShadow = false
+      root.add(led)
+      // glowing footwell strips under the dash
+      for (const sgn of [-1, 1]) {
+        const fl = mesh(new THREE.BoxGeometry(0.28, 0.005, 0.008), ledMat(1.8), 'Footwell_AmbientLED')
+        fl.position.set(x0 - 0.3, flo + 0.2, sgn * (c.hw - 0.12))
+        fl.rotation.z = -0.5
+        fl.castShadow = false
+        root.add(fl)
+      }
+    }
+
+    // 3) alcantara-wrapped A-pillars + roof-header (suede)
+    for (const sgn of [-1, 1]) {
+      const a0 = new THREE.Vector3(c.xa - 0.07, dh + 0.01, sgn * (c.hw - 0.04))
+      const a1 = new THREE.Vector3(c.xb - 0.07, c.roofY - 0.035, sgn * (c.wRoof + 0.015))
+      const ap = barBetween(a0, a1, 0.062, 0.03, M.seatSuede)
+      ap.name = `Pillar_A_Alcantara_${sgn > 0 ? 'R' : 'L'}`
+      root.add(ap)
+    }
+    const header = barBetween(new THREE.Vector3(c.xb - 0.03, c.roofY - 0.04, -c.wRoof), new THREE.Vector3(c.xb - 0.03, c.roofY - 0.04, c.wRoof), 0.075, 0.025, M.seatSuede)
+    header.name = 'Roof_Header_Alcantara'
+    root.add(header)
+
+    // 4) RPM shift-light bar above the instrument cluster (animated by the drive controller)
+    const leds: { mat: THREE.MeshStandardMaterial; t: number }[] = []
+    const colors = [0x22d65a, 0x22d65a, 0x22d65a, 0x22d65a, 0xffb300, 0xffb300, 0xffb300, 0xff2020, 0xff2020, 0xff2020]
+    colors.forEach((col, i) => {
+      const m = new THREE.MeshStandardMaterial({ color: 0x151515, emissive: col, emissiveIntensity: 0.04, roughness: 0.4 })
+      m.name = 'MI_ShiftLight_LED'
+      const l = mesh(new THREE.BoxGeometry(0.008, 0.011, 0.02), m, 'ShiftLight_LED')
+      l.position.set(x0 - 0.428, dh + 0.132, dz + (i - (colors.length - 1) / 2) * 0.026)
+      l.rotation.z = -0.2
+      l.castShadow = false
+      root.add(l)
+      leds.push({ mat: m, t: (i + 1) / colors.length })
+    })
+    root.userData.shiftLeds = leds
+
+    // 5) centre media display on a floating mount
+    {
+      const grp = new THREE.Group()
+      grp.name = 'Center_Display'
+      const body = mesh(new THREE.BoxGeometry(0.022, 0.1, 0.19), M.glossBlack, 'CenterDisplay_Body')
+      const scrM = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.17, 0.082),
+        new THREE.MeshStandardMaterial({ map: screenTex('cluster'), emissive: 0xffffff, emissiveMap: screenTex('cluster'), emissiveIntensity: 1.0, roughness: 0.25 }),
+      )
+      scrM.rotation.y = -Math.PI / 2
+      scrM.position.x = -0.0115
+      grp.add(body, scrM)
+      grp.position.set(x0 - 0.3, dh + 0.1, 0.02)
+      grp.rotation.set(0, 0.08, -0.2)
+      root.add(grp)
+      root.add(cylBetween(new THREE.Vector3(x0 - 0.3, dh + 0.04, 0.02), new THREE.Vector3(x0 - 0.3, dh + 0.065, 0.02), 0.009, M.aluminiumDark))
+    }
+
+    // 6) co-driver grab handle on the dash (leather strap on alu mounts)
+    {
+      const z = c.hw - 0.2
+      const strap = mesh(new THREE.BoxGeometry(0.05, 0.016, 0.2), M.wheelLeather, 'Dash_GripStrap')
+      strap.position.set(x0 - 0.37, dh - 0.1, z)
+      strap.rotation.z = 0.12
+      root.add(strap)
+      for (const dzz of [-0.1, 0.1]) {
+        const mnt = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.03, 12), M.aluminiumDark, 'GripStrap_Mount')
+        mnt.rotation.z = Math.PI / 2
+        mnt.position.set(x0 - 0.352, dh - 0.1, z + dzz)
+        root.add(mnt)
+      }
+    }
+  }
+
   // ------- steering column + wheel
   const swPos = new THREE.Vector3(x0 - 0.5, flo + 0.62, dz)
   const col = cylBetween(new THREE.Vector3(x0 - 0.38, dh - 0.12, dz), swPos.clone().add(new THREE.Vector3(0.0, -0.04, 0)), 0.021, M.interiorPlastic)
@@ -545,7 +733,7 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
     stalk.rotation.x = s * 0.5
     root.add(stalk)
   }
-  const wheel = steeringWheel(M)
+  const wheel = steeringWheel(M, opts.wheelWrap, '#' + (opts.ambient ?? 0x1b5be0).toString(16).padStart(6, '0'))
   wheel.name = 'Steering_Wheel'
   wheel.position.copy(swPos)
   wheel.rotation.z = -0.38

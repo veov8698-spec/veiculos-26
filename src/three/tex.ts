@@ -724,3 +724,255 @@ export function imgTex(url: string, o: { srgb?: boolean; repeat?: [number, numbe
   else img.addEventListener('load', apply, { once: true })
   return t
 }
+
+// ======================================================================
+// Leather / perforated leather / protective film / glass stickers
+// ======================================================================
+
+/** pebbled automotive leather grain. asBump=false -> albedo with subtle tonal variation, true -> height map */
+export function leatherTex(repeat: [number, number] = [8, 2], asBump = false, tone = '#17171a') {
+  return memo(`leather${repeat}${asBump}${tone}`, () => {
+    const w = 512
+    const h = 256
+    const c = canvas(w, h)
+    const g = c.getContext('2d')!
+    g.fillStyle = asBump ? '#808080' : tone
+    g.fillRect(0, 0, w, h)
+    // pebbles: voronoi-like cells approximated by soft dark rings on a jittered grid
+    const cell = 9
+    for (let gy = -1; gy <= h / cell + 1; gy++) {
+      for (let gx = -1; gx <= w / cell + 1; gx++) {
+        const jx = gx * cell + (gy % 2) * cell * 0.5 + (rnd() - 0.5) * cell * 0.5
+        const jy = gy * cell + (rnd() - 0.5) * cell * 0.5
+        const r = cell * (0.46 + rnd() * 0.16)
+        for (const [ox, oy] of [[0, 0], [-w, 0], [w, 0], [0, -h], [0, h]]) {
+          const cx = jx + ox
+          const cy = jy + oy
+          if (cx < -r || cx > w + r || cy < -r || cy > h + r) continue
+          const gr = g.createRadialGradient(cx, cy, r * 0.1, cx, cy, r)
+          if (asBump) {
+            gr.addColorStop(0, 'rgba(200,200,200,0.9)')
+            gr.addColorStop(0.75, 'rgba(120,120,120,0.9)')
+            gr.addColorStop(1, 'rgba(24,24,24,0.95)')
+          } else {
+            gr.addColorStop(0, 'rgba(255,255,255,0.05)')
+            gr.addColorStop(0.8, 'rgba(0,0,0,0)')
+            gr.addColorStop(1, 'rgba(0,0,0,0.42)')
+          }
+          g.fillStyle = gr
+          g.beginPath()
+          g.arc(cx, cy, r, 0, Math.PI * 2)
+          g.fill()
+        }
+      }
+    }
+    return toTex(c, { srgb: !asBump, repeat, aniso: 16 })
+  })
+}
+
+/** perforated leather insert (round holes in staggered grid) */
+export function perforatedTex(repeat: [number, number] = [8, 1], asBump = false) {
+  return memo(`perf${repeat}${asBump}`, () => {
+    const w = 512
+    const h = 128
+    const c = canvas(w, h)
+    const g = c.getContext('2d')!
+    g.fillStyle = asBump ? '#9a9a9a' : '#1a1a1d'
+    g.fillRect(0, 0, w, h)
+    const step = 10
+    for (let y = 0; y < h / step + 1; y++) {
+      for (let x = 0; x < w / step + 1; x++) {
+        const px = x * step + (y % 2) * step * 0.5
+        const py = y * step
+        g.fillStyle = asBump ? '#000' : '#020203'
+        g.beginPath()
+        g.arc(px, py, 2.4, 0, Math.PI * 2)
+        g.fill()
+      }
+    }
+    return toTex(c, { srgb: !asBump, repeat, aniso: 16 })
+  })
+}
+
+/** shrink-wrap protective plastic film for steering wheels: faint haze, creases and printed lettering along the rim */
+export function wrapFilmTex(text: string, accent = '#1b5be0') {
+  return memo(`wrapfilm${text}${accent}`, () => {
+    const w = 2048
+    const h = 256
+    const c = canvas(w, h)
+    const g = c.getContext('2d')!
+    g.clearRect(0, 0, w, h)
+    g.fillStyle = 'rgba(235,242,250,0.10)'
+    g.fillRect(0, 0, w, h)
+    // glossy streaks / creases
+    for (let i = 0; i < 70; i++) {
+      const x = rnd() * w
+      const y = rnd() * h
+      const len = 30 + rnd() * 160
+      const a = (rnd() - 0.5) * 0.9
+      g.strokeStyle = `rgba(255,255,255,${0.06 + rnd() * 0.12})`
+      g.lineWidth = 1 + rnd() * 2.2
+      g.beginPath()
+      g.moveTo(x, y)
+      g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len * 0.25)
+      g.stroke()
+    }
+    // two printed bands (visible both from driver side and top)
+    for (const by of [h * 0.28, h * 0.78]) {
+      g.save()
+      g.translate(0, by)
+      // film brand strip
+      g.fillStyle = 'rgba(255,255,255,0.9)'
+      g.fillRect(0, -26, w, 52)
+      g.fillStyle = accent
+      g.fillRect(0, -26, w, 7)
+      g.fillRect(0, 19, w, 7)
+      g.font = '900 36px "Arial Black", Arial, sans-serif'
+      g.textBaseline = 'middle'
+      g.textAlign = 'left'
+      const unit = `${text.toUpperCase()}   ★   `
+      const uw = g.measureText(unit).width
+      const reps = Math.max(1, Math.round(w / Math.max(uw, 200)))
+      const fit = w / (uw * reps)
+      g.scale(fit, 1)
+      for (let k = 0; k < reps; k++) {
+        g.fillStyle = k % 2 ? '#111317' : accent
+        g.fillText(unit, k * uw, 2)
+      }
+      g.restore()
+    }
+    const t = toTex(c, { repeat: [1, 1] })
+    t.wrapS = THREE.RepeatWrapping
+    return t
+  })
+}
+
+/** wrinkle normal-ish bump for the plastic film (soft wide noise) */
+export function filmWrinkleTex() {
+  return noiseTex('filmwr', 256, 6, 3, 60, 200, [10, 1])
+}
+
+export interface GlassDecalOpts {
+  /** physical size in metres (for aspect ratio) */
+  w: number
+  h: number
+  kind: 'sunstrip' | 'names' | 'number' | 'rearstrip'
+  name: string
+  number: string
+  sponsors: string[]
+  colors: { base: string; dark: string; a1: string; a2: string; a3: string }
+  crew: [string, string]
+  flip?: boolean
+}
+
+function flagBars(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, cols: string[]) {
+  const bw = w / cols.length
+  cols.forEach((col, i) => {
+    g.fillStyle = col
+    g.fillRect(x + i * bw, y, bw + 0.5, h)
+  })
+  g.strokeStyle = 'rgba(0,0,0,0.35)'
+  g.lineWidth = 1
+  g.strokeRect(x, y, w, h)
+}
+
+/** printed vinyl for windows: windshield sunstrip, crew names, car number */
+export function glassDecalTex(o: GlassDecalOpts) {
+  const key = `gdecal${o.kind}${o.name}${o.number}${o.crew.join('|')}${o.colors.a1}${o.colors.a2}${o.colors.dark}${Math.round(o.w * 100)}x${Math.round(o.h * 100)}`
+  return memo(key, () => {
+    const cw = 1024
+    const ch = Math.max(96, Math.min(512, Math.round((cw * o.h) / Math.max(o.w, 0.05))))
+    const c = canvas(cw, ch)
+    const g = c.getContext('2d')!
+    g.clearRect(0, 0, cw, ch)
+    const cols = [o.colors.a1, '#ffffff', o.colors.a2]
+    if (o.kind === 'sunstrip' || o.kind === 'rearstrip') {
+      // solid die-cut vinyl band: gradient dark base, tricolour stripes and big italic team name
+      const gr = g.createLinearGradient(0, 0, 0, ch)
+      gr.addColorStop(0, o.colors.dark)
+      gr.addColorStop(0.7, '#0a0c12')
+      gr.addColorStop(1, o.colors.a2 === '#ffffff' ? '#111' : o.colors.dark)
+      g.fillStyle = gr
+      g.fillRect(0, 0, cw, ch)
+      // stripes along the lower edge
+      const sh = Math.max(4, ch * 0.05)
+      g.fillStyle = o.colors.a1
+      g.fillRect(0, ch - sh * 3.2, cw, sh)
+      g.fillStyle = '#ffffff'
+      g.fillRect(0, ch - sh * 2.0, cw, sh * 0.7)
+      g.fillStyle = o.colors.a2
+      g.fillRect(0, ch - sh * 1.0, cw, sh)
+      // diagonal accent wedges
+      g.fillStyle = o.colors.a1
+      g.beginPath()
+      g.moveTo(0, 0)
+      g.lineTo(cw * 0.14, 0)
+      g.lineTo(cw * 0.085, ch)
+      g.lineTo(0, ch)
+      g.fill()
+      g.beginPath()
+      g.moveTo(cw, 0)
+      g.lineTo(cw * 0.86, 0)
+      g.lineTo(cw * 0.915, ch)
+      g.lineTo(cw, ch)
+      g.fill()
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      const fs = Math.round(ch * 0.46)
+      g.font = `italic 900 ${fs}px "Arial Black", Impact, Arial, sans-serif`
+      let label = o.name.toUpperCase()
+      while (g.measureText(label).width > cw * 0.64 && label.length > 4) label = label.slice(0, -1)
+      g.fillStyle = 'rgba(0,0,0,0.55)'
+      g.fillText(label, cw * 0.5 + 3, ch * 0.4 + 3)
+      g.fillStyle = '#ffffff'
+      g.fillText(label, cw * 0.5, ch * 0.4)
+      g.font = `800 ${Math.round(ch * 0.15)}px Arial, sans-serif`
+      g.fillStyle = '#e9edf3'
+      g.fillText(o.sponsors.slice(0, 3).join('   ·   ').toUpperCase(), cw * 0.5, ch * 0.7)
+      // flags + number plates at the wedge ends
+      flagBars(g, cw * 0.17, ch * 0.28, cw * 0.05, ch * 0.2, cols)
+      flagBars(g, cw * 0.78, ch * 0.28, cw * 0.05, ch * 0.2, cols)
+      g.font = `italic 900 ${Math.round(ch * 0.3)}px "Arial Black", Arial, sans-serif`
+      g.fillStyle = o.colors.a3
+      g.fillText(o.number, cw * 0.075, ch * 0.45)
+      g.fillText(o.number, cw * 0.925, ch * 0.45)
+    } else if (o.kind === 'names') {
+      // white vinyl crew names with a mini flag, like WRC side windows
+      g.textBaseline = 'middle'
+      g.textAlign = 'left'
+      const fs = Math.round(ch * 0.3)
+      g.font = `italic 900 ${fs}px "Arial Black", Arial, sans-serif`
+      const rows = [o.crew[0], o.crew[1]]
+      rows.forEach((n, i) => {
+        const y = ch * (0.3 + i * 0.42)
+        const label = n.toUpperCase()
+        let tw = g.measureText(label).width
+        const maxW = cw * 0.76
+        const sc = Math.min(1, maxW / tw)
+        g.save()
+        g.translate(cw * 0.2, y)
+        g.scale(sc, 1)
+        g.fillStyle = 'rgba(0,0,0,0.5)'
+        g.fillText(label, 3, 3)
+        g.fillStyle = '#ffffff'
+        g.fillText(label, 0, 0)
+        g.restore()
+        tw *= sc
+        flagBars(g, cw * 0.06, y - ch * 0.09, cw * 0.1, ch * 0.18, i === 0 ? cols : [o.colors.a2, '#ffffff', o.colors.a1])
+      })
+    } else {
+      // big italic racing number in accent colour with dark outline
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      const fs = Math.round(ch * 0.9)
+      g.font = `italic 900 ${fs}px "Arial Black", Impact, Arial, sans-serif`
+      g.lineWidth = Math.max(6, ch * 0.05)
+      g.strokeStyle = 'rgba(0,0,0,0.7)'
+      g.lineJoin = 'round'
+      g.strokeText(o.number, cw * 0.5, ch * 0.54)
+      g.fillStyle = o.colors.a3
+      g.fillText(o.number, cw * 0.5, ch * 0.54)
+    }
+    return toTex(c, { aniso: 16 })
+  })
+}

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { brushedTex, fabricTex, floorMatTex, imgTex, lampOpticsTex, meshTex, microTex, noiseTex, suedeTex, treadPlateTex } from './tex'
+import { brushedTex, fabricTex, filmWrinkleTex, floorMatTex, imgTex, lampOpticsTex, leatherTex, meshTex, microTex, noiseTex, perforatedTex, suedeTex, treadPlateTex } from './tex'
 import carbonC from './assets/carbon_c.jpg'
 import carbonN from './assets/carbon_n.jpg'
 import carbonR from './assets/carbon_r.jpg'
@@ -197,17 +197,57 @@ material.clearcoat *= 1.0 - clamp(gDust*0.8 + gDirt, 0.0, 0.95);
   return m
 }
 
-/** vapour-metallised glass: tint, Fresnel-driven reflectivity so edges read as real glass at grazing angles */
-function glassFresnel(m: THREE.MeshPhysicalMaterial, key: string, boost: number) {
+/**
+ * Automotive glass: darker tint (much less see-through), Fresnel reflectivity and a procedural
+ * SCENERY reflection (sky, haze, tree-line, ground, sun glare) driven by the world-space reflection vector,
+ * so the glass always mirrors an outdoor rally environment even in the studio.
+ */
+function glassFresnel(m: THREE.MeshPhysicalMaterial, key: string, boost: number, scenery: number) {
   m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `{
-  float fr = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 4.0);
-  diffuseColor.a = clamp(diffuseColor.a + fr*${boost.toFixed(2)}, 0.0, 1.0);
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+float gHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float gNoise(float x){ float i = floor(x); float f = fract(x); f = f*f*(3.0-2.0*f); return mix(gHash(vec2(i, 1.0)), gHash(vec2(i+1.0, 1.0)), f); }
+vec3 glassScenery(vec3 r){
+  float az = atan(r.x, r.z);
+  float y = r.y;
+  vec3 skyTop = vec3(0.20, 0.42, 0.78);
+  vec3 skyHor = vec3(0.86, 0.91, 0.97);
+  vec3 col = mix(skyHor, skyTop, pow(clamp(y, 0.0, 1.0), 0.55));
+  // soft clouds
+  float cl = gNoise(az*3.0 + y*9.0) * 0.6 + gNoise(az*9.0 - y*14.0) * 0.4;
+  col = mix(col, vec3(1.0), smoothstep(0.55, 0.9, cl) * smoothstep(0.05, 0.4, y) * 0.55);
+  // forest tree-line silhouette near the horizon
+  float tl = 0.06 + 0.11 * gNoise(az*14.0) + 0.05 * gNoise(az*41.0) + 0.02 * gNoise(az*97.0);
+  float tree = 1.0 - smoothstep(tl - 0.015, tl + 0.015, y);
+  vec3 forest = mix(vec3(0.05, 0.11, 0.05), vec3(0.16, 0.26, 0.11), gNoise(az*60.0 + y*40.0));
+  col = mix(col, forest, tree * step(-0.02, y));
+  // ground: gravel / dirt road
+  vec3 gnd = mix(vec3(0.34, 0.29, 0.23), vec3(0.15, 0.13, 0.11), clamp(-y*2.2, 0.0, 1.0));
+  col = mix(col, gnd, smoothstep(0.0, -0.05, y));
+  // sun glare
+  vec3 sunDir = normalize(vec3(-0.45, 0.62, 0.55));
+  float sd = max(dot(r, sunDir), 0.0);
+  col += vec3(1.0, 0.93, 0.78) * (pow(sd, 90.0) * 2.6 + pow(sd, 8.0) * 0.22);
+  return col;
+}`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+  vec3 gV = normalize(vViewPosition);
+  float gNdV = clamp(dot(gV, normal), 0.0, 1.0);
+  float fr = pow(1.0 - gNdV, 4.0);
+  vec3 rWorld = inverseTransformDirection(reflect(-gV, normal), viewMatrix);
+  vec3 sc = glassScenery(rWorld);
+  float refl = clamp(0.16 + fr * 0.85, 0.0, 1.0) * ${scenery.toFixed(2)};
+  outgoingLight = mix(outgoingLight, sc * 0.95, refl * 0.55) + sc * refl * 0.22;
+  diffuseColor.a = clamp(diffuseColor.a + fr*${boost.toFixed(2)} + refl * 0.22, 0.0, 1.0);
 }
 #include <opaque_fragment>`,
-    )
+      )
   }
   m.customProgramCacheKey = () => key
   return m
@@ -241,11 +281,11 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     glass: glassFresnel(
       phys(
         {
-          color: 0x162832,
+          color: 0x0c1a22,
           metalness: 0.05,
           roughness: 0.006,
           transparent: true,
-          opacity: 0.19,
+          opacity: 0.5,
           envMapIntensity: 2.85,
           clearcoat: 1,
           clearcoatRoughness: 0,
@@ -255,17 +295,18 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
         },
         'MI_Glass_Tinted',
       ),
-      'glass-fr-v2',
-      0.68,
+      'glass-fr-v3',
+      0.5,
+      1.0,
     ),
     glassRear: glassFresnel(
       phys(
         {
-          color: 0x12222b,
+          color: 0x0a161d,
           metalness: 0.06,
           roughness: 0.008,
           transparent: true,
-          opacity: 0.25,
+          opacity: 0.6,
           envMapIntensity: 2.9,
           clearcoat: 1,
           clearcoatRoughness: 0,
@@ -275,8 +316,9 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
         },
         'MI_Glass_RearPrivacy',
       ),
-      'glass-fr-v2b',
-      0.65,
+      'glass-fr-v3b',
+      0.45,
+      1.15,
     ),
     mirror: phys({ color: 0xf8fbff, metalness: 1, roughness: 0.004, envMapIntensity: 2.8, clearcoat: 1, clearcoatRoughness: 0, side: THREE.DoubleSide }, 'MI_Mirror_SilveredGlass'),
     lensClear: phys(
@@ -362,6 +404,12 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     floorMat: std({ color: 0xffffff, map: floorMatTex([4, 4], false), bumpMap: floorMatTex([4, 4], true), bumpScale: 2.4, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.25 }, 'MI_FloorMat_Black_Ribbed'),
     interiorPlastic: std({ ...polymerSet(12), color: 0x151617, roughness: 1.0, normalScale: new THREE.Vector2(0.9, 0.9), envMapIntensity: 0.4 }, 'MI_Interior_Plastic_Matte'),
     interiorMetal: std({ color: 0x70747a, metalness: 1, roughness: 0.5, map: brush, envMapIntensity: 0.6 }, 'MI_Interior_Bulkhead_Aluminium'),
+    // real full-grain leather steering wheel rim (pebbled grain: albedo + bump) with a satin clear sheen
+    wheelLeather: phys({ color: 0xffffff, map: leatherTex([10, 2], false), bumpMap: leatherTex([10, 2], true), bumpScale: 2.2, roughness: 0.46, clearcoat: 0.35, clearcoatRoughness: 0.42, sheen: 0.4, sheenRoughness: 0.5, sheenColor: new THREE.Color(0x303036), envMapIntensity: 0.85 }, 'MI_Leather_Wheel_FullGrain'),
+    wheelPerf: phys({ color: 0xffffff, map: perforatedTex([0.3, 0.45], false), bumpMap: perforatedTex([0.3, 0.45], true), bumpScale: 2.6, roughness: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.45, envMapIntensity: 0.8 }, 'MI_Leather_Wheel_Perforated'),
+    dashLeather: phys({ color: 0xffffff, map: leatherTex([8, 16], false, '#141416'), bumpMap: leatherTex([8, 16], true), bumpScale: 1.6, roughness: 0.58, clearcoat: 0.2, clearcoatRoughness: 0.5, envMapIntensity: 0.6 }, 'MI_Leather_DashSkin'),
+    ledAmbient: new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xffffff, emissiveIntensity: 2.2, roughness: 0.4 }),
+    wrapFilmBase: phys({ color: 0xf2f6fb, transparent: true, opacity: 0.22, roughness: 0.07, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, bumpMap: filmWrinkleTex(), bumpScale: 2.4, envMapIntensity: 2.4, ior: 1.45, depthWrite: false, side: THREE.DoubleSide }, 'MI_Wheel_PlasticWrap_Film'),
     gripSuede: std({ color: 0xffffff, map: suedeTex([10, 3]), roughness: 1, envMapIntensity: 0.3 }, 'MI_Steering_Suede'),
     gearKnob: std({ color: 0xcfd1d6, metalness: 1, roughness: 0.2, envMapIntensity: 1 }, 'MI_Shifter_Knob_Alu'),
     boot: std({ ...carbonSet(6), color: 0x9a9a9c, roughness: 1.0, envMapIntensity: 0.4, normalScale: new THREE.Vector2(0.6, 0.6) }, 'MI_Shifter_Boot'),

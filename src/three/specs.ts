@@ -69,7 +69,26 @@ export interface CarSpec {
   harnessRed: boolean
   flareLip: number
   wheelLettering: boolean
+  /** printed protective plastic film still wrapped around the steering wheel rim (factory-fresh look) */
+  wheelWrap?: string
+  /** real-world style handling data: gives each car its own weight and character */
+  dyn: Dynamics
 }
+
+export interface Dynamics {
+  mass: number // kg
+  power: number // hp
+  topKmh: number
+  drive: 'awd' | 'rwd' | 'fwd'
+  frontBias: number // static weight share on the front axle
+  cgHeight: number // m
+  grip: number // tyre friction multiplier (1 = tarmac rally tyre)
+  rollGain: number // body roll per lateral g (rad)
+  pitchGain: number // body pitch per longitudinal g (rad)
+  steerLock: number // max road-wheel angle (rad) at standstill
+  turbo: number // 0..1 turbo lag amount
+}
+
 
 const base = {
   aeroStyle: 'rally1' as AeroStyle,
@@ -103,7 +122,7 @@ const L = (p: Partial<Livery> & Pick<Livery, 'base' | 'dark' | 'a1' | 'a2' | 'pa
   ...p,
 })
 
-export const SPECS: CarSpec[] = [
+const RAW: Omit<CarSpec, 'dyn'>[] = [
   {
     ...base,
     id: 'hatch',
@@ -275,3 +294,18 @@ export const SPECS: CarSpec[] = [
     seatAccent: 0x0d2230, harnessRed: true,
   },
 ]
+
+/** per-car physical character + printed protective wraps on a few steering wheels */
+const EXTRA: Record<string, Partial<CarSpec> & { dyn: Dynamics }> = {
+  hatch: { wheelWrap: 'TORO RALLY · NEW · PROTECTIVE COVER', dyn: { mass: 1190, power: 330, topKmh: 188, drive: 'awd', frontBias: 0.57, cgHeight: 0.5, grip: 1.04, rollGain: 0.032, pitchGain: 0.024, steerLock: 0.56, turbo: 0.35 } },
+  sedan: { dyn: { mass: 1440, power: 390, topKmh: 214, drive: 'rwd', frontBias: 0.53, cgHeight: 0.52, grip: 1.12, rollGain: 0.034, pitchGain: 0.026, steerLock: 0.5, turbo: 0.45 } },
+  coupe: { wheelWrap: 'BENGAL TIGER · FACTORY FILM · DO NOT REMOVE', dyn: { mass: 1310, power: 430, topKmh: 224, drive: 'rwd', frontBias: 0.52, cgHeight: 0.46, grip: 1.1, rollGain: 0.03, pitchGain: 0.022, steerLock: 0.52, turbo: 0.5 } },
+  turbo: { dyn: { mass: 1270, power: 390, topKmh: 205, drive: 'awd', frontBias: 0.56, cgHeight: 0.5, grip: 1.0, rollGain: 0.033, pitchGain: 0.025, steerLock: 0.56, turbo: 0.7 } },
+  classic: { wheelWrap: 'GOLD LION · 1995 · PROTECT WRAP', dyn: { mass: 1240, power: 300, topKmh: 178, drive: 'awd', frontBias: 0.59, cgHeight: 0.52, grip: 0.94, rollGain: 0.044, pitchGain: 0.032, steerLock: 0.58, turbo: 0.75 } },
+  wide: { dyn: { mass: 1510, power: 560, topKmh: 232, drive: 'rwd', frontBias: 0.5, cgHeight: 0.43, grip: 1.3, rollGain: 0.024, pitchGain: 0.02, steerLock: 0.46, turbo: 0.55 } },
+  gravel: { wheelWrap: 'SCORPION RAID · SEAT & WHEEL PROTECTION', dyn: { mass: 1660, power: 340, topKmh: 170, drive: 'awd', frontBias: 0.55, cgHeight: 0.66, grip: 0.9, rollGain: 0.056, pitchGain: 0.04, steerLock: 0.6, turbo: 0.5 } },
+  asphalt: { dyn: { mass: 1260, power: 400, topKmh: 218, drive: 'awd', frontBias: 0.54, cgHeight: 0.44, grip: 1.28, rollGain: 0.022, pitchGain: 0.02, steerLock: 0.48, turbo: 0.4 } },
+  mountain: { dyn: { mass: 1860, power: 430, topKmh: 168, drive: 'awd', frontBias: 0.55, cgHeight: 0.74, grip: 0.88, rollGain: 0.064, pitchGain: 0.044, steerLock: 0.56, turbo: 0.6 } },
+  proto: { dyn: { mass: 1060, power: 650, topKmh: 236, drive: 'awd', frontBias: 0.44, cgHeight: 0.4, grip: 1.22, rollGain: 0.02, pitchGain: 0.018, steerLock: 0.5, turbo: 0.6 } },
+}
+export const SPECS: CarSpec[] = RAW.map((sp) => ({ ...sp, ...EXTRA[sp.id] }) as CarSpec)
