@@ -1,9 +1,11 @@
 /**
- * AAA Multi-Layer Sampled WRC Rally Sound Engine (WebAudio)
- * Uses all 20 analyzed real ElevenLabs v3 rally car recordings (12 exterior close-mic + 8 interior cabin)
- * with smooth real-time Interior vs Exterior acoustic crossfading, firewall low-pass occlusion,
- * RPM pitch-mapping, turbo spool/BOV flutter, sequential dog-box clunks, gravel spray & anti-lag pops.
+ * AAA Hybrid Procedural + Sampled WRC Rally Sound Engine (WebAudio)
+ * Combines real-time off-thread AudioWorklet cylinder combustion + exhaust waveguide resonators
+ * (tailored per vehicle engine architecture) with all 20 real WRC rally recordings
+ * (turbo spool/BOV flutter, sequential dog-box clunks, ALS pops, gravel spray, tire skid & cockpit).
  */
+
+import { ProceduralEngineSynth, engineKindForCar, type EngineKind } from './engineSynth'
 
 export type SoundKey =
   | 'ext_start'
@@ -91,6 +93,8 @@ export class RallySoundEngine {
   private extMuffledGain: GainNode | null = null
   private intBus: GainNode | null = null
   private intOutGain: GainNode | null = null
+  private synth: ProceduralEngineSynth | null = null
+  private currentCarId: string | null = null
   private buffers = new Map<SoundKey, AudioBuffer>()
   private loops = new Map<SoundKey, LoopVoice>()
   private loadingStarted = false
@@ -152,6 +156,11 @@ export class RallySoundEngine {
         this.extMuffledGain = extMuffledGain
         this.intBus = intBus
         this.intOutGain = intOutGain
+
+        this.synth = new ProceduralEngineSynth(ctx, extBus, intBus)
+        if (this.currentCarId) {
+          this.synth.setProfile(this.currentCarId)
+        }
       }
       if (this.ctx.state === 'suspended') void this.ctx.resume()
       if (!this.loadingStarted) {
@@ -238,9 +247,19 @@ export class RallySoundEngine {
     }
   }
 
+  setEngineProfile(carId?: string | null) {
+    this.currentCarId = carId ?? null
+    this.synth?.setProfile(this.currentCarId)
+  }
+
+  getCurrentEngineKind(): EngineKind {
+    return engineKindForCar(this.currentCarId)
+  }
+
   /** Full authentic WRC Rally ignition sequence: cockpit toggle click -> fuel pump prime -> starter crank & engine fire-up! */
   startEngine(interior = 0) {
     this.ensure()
+    if (this.currentCarId) this.synth?.setProfile(this.currentCarId)
     this.running = true
     this.setInteriorBlend(interior, true)
     // Start all loop beds silently so they fade in smoothly right after starter crank
@@ -281,8 +300,9 @@ export class RallySoundEngine {
     const now = this.ctx.currentTime
     if (now - this.lastBlipTime < 0.35) return
     this.lastBlipTime = now
+    const isEv = engineKindForCar(this.currentCarId) === 'ev_hybrid'
     this.playOneShot('ext_blip', {
-      gain: Math.min(1.0, 0.72 * strength),
+      gain: Math.min(1.0, (isEv ? 0.24 : 0.72) * strength),
       rate: 0.94 + Math.random() * 0.14,
       offsetFrac: 0.02,
       dur: 1.45,
@@ -293,8 +313,10 @@ export class RallySoundEngine {
   triggerEstralo(strength = 1) {
     if (!this.ctx || !this.running) return
     const amp = Math.min(1.25, Math.max(0.4, strength))
+    const isEv = engineKindForCar(this.currentCarId) === 'ev_hybrid'
+    this.synth?.triggerBackfire(isEv ? amp * 0.35 : amp)
     this.playOneShot('ext_als_pop', {
-      gain: 0.85 * amp,
+      gain: (isEv ? 0.28 : 0.85) * amp,
       rate: 0.88 + Math.random() * 0.26,
       offsetFrac: Math.random() * 0.35,
       dur: 0.32 + Math.random() * 0.24,
@@ -397,28 +419,44 @@ export class RallySoundEngine {
       v.src.playbackRate.setTargetAtTime(Math.max(0.5, Math.min(2.1, rate)), t, 0.04)
     }
 
+    // ---- HYBRID PROCEDURAL ENGINE SYNTH ----
+    this.synth?.update({
+      running: true,
+      rpm: s.rpm,
+      throttle: s.throttle,
+      boost: s.boost,
+      nitro: s.nitro,
+      speedKmh: s.speedKmh,
+      interior: this.interiorBlend,
+    })
+    const synthActive = this.synth?.isWorkletReady() ?? false
+    const isEv = engineKindForCar(this.currentCarId) === 'ev_hybrid'
+    // When procedural cylinder combustion + exhaust waveguide is running, keep real-sampled engine bed
+    // as subtle ambient texture so each car's unique firing order & header timbre stands out cleanly.
+    const combBedScale = synthActive ? (isEv ? 0.06 : 0.22) : 1.0
+
     // ---- EXTERIOR ENGINE LAYERS ----
     // 1) Idle / Low-RPM Rumble (dominant 900..3400 RPM)
     const idleW = Math.max(0, 1 - Math.max(0, (rpmN - 0.14) / 0.36))
-    setVoice('ext_idle', 0.38 * idleW + 0.06, 0.86 + rpmN * 0.72)
+    setVoice('ext_idle', (0.38 * idleW + 0.06) * combBedScale, 0.86 + rpmN * 0.72)
 
     // 2) Mid-High Rally Acceleration Pull (bell curve peaking 2600..6800 RPM)
     const midIn = Math.min(1, Math.max(0, (rpmN - 0.08) / 0.25))
     const midOut = 1 - Math.min(1, Math.max(0, (rpmN - 0.68) / 0.32))
     const midW = midIn * midOut * (0.45 + 0.55 * s.throttle)
-    setVoice('ext_high_rpm', 0.52 * midW, 0.72 + rpmN * 0.72)
+    setVoice('ext_high_rpm', 0.52 * midW * combBedScale, 0.72 + rpmN * 0.72)
 
     // 3) Full-Load High-RPM Redline & Nitro Roar (>4800 RPM or Nitro!)
     const highW = Math.min(1, Math.max(0, (rpmN - 0.45) / 0.4)) * (0.5 + 0.5 * s.throttle) + (s.nitro ? 0.38 : 0)
-    setVoice('ext_redline', Math.min(0.68, 0.56 * highW), 0.76 + rpmN * 0.58 + (s.nitro ? 0.12 : 0))
+    setVoice('ext_redline', Math.min(0.68, 0.56 * highW) * combBedScale, 0.76 + rpmN * 0.58 + (s.nitro ? 0.12 : 0))
 
     // 4) Off-Throttle Overrun / Decel Burble
     const overrunW = !s.airborne && s.throttle < 0.08 && s.rpm > 2300 ? Math.min(1, (s.rpm - 2300) / 3600) * (s.braking ? 1.0 : 0.72) : 0
-    setVoice('ext_overrun', 0.44 * overrunW, 0.82 + rpmN * 0.42)
+    setVoice('ext_overrun', 0.44 * overrunW * (isEv ? 0.2 : 1.0), 0.82 + rpmN * 0.42)
 
     // 5) Garrett WRC Turbocharger Spool Whistle
     const turboW = boostN * (0.35 + 0.65 * Math.max(s.throttle, s.nitro ? 1 : 0))
-    setVoice('ext_turbo_spool', 0.36 * turboW, 0.72 + boostN * 0.68)
+    setVoice('ext_turbo_spool', 0.36 * turboW * (isEv ? 0.35 : 1.0), 0.72 + boostN * 0.68)
 
     // 6) Tire Drift Screech & Asphalt Skid
     const skidW = !s.airborne ? Math.min(1, s.slip) : 0
@@ -431,7 +469,7 @@ export class RallySoundEngine {
 
     // ---- INTERIOR COCKPIT LAYERS ----
     // 8) Muffled Cockpit Idle & Cabin Resonance
-    setVoice('int_idle', 0.52 * (0.35 + 0.65 * idleW), 0.88 + rpmN * 0.65)
+    setVoice('int_idle', 0.52 * (0.35 + 0.65 * idleW) * combBedScale, 0.88 + rpmN * 0.65)
 
     // 9) Cabin Mechanical Drivetrain & Roll-Cage Vibration
     const driveVib = Math.min(1, 0.18 + rpmN * 0.65 + s.throttle * 0.25 + s.rough * 0.4)
@@ -443,6 +481,7 @@ export class RallySoundEngine {
   }
 
   silence() {
+    this.synth?.silence()
     if (!this.ctx) return
     try {
       const t = this.ctx.currentTime
@@ -456,6 +495,8 @@ export class RallySoundEngine {
 
   dispose() {
     this.silence()
+    this.synth?.dispose()
+    this.synth = null
     for (const v of this.loops.values()) {
       try {
         v.src.stop()

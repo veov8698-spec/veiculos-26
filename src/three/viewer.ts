@@ -508,6 +508,7 @@ export class Viewer {
     this.studioRpm = 1050
     this.studioRevTimer = 0
     if (on) {
+      if (this.car) this.drive.audio.setEngineProfile(this.car.spec.id)
       this.drive.audio.startEngine(this.isCameraInsideCabin() ? 1 : 0)
     } else {
       this.drive.audio.stopEngine()
@@ -628,6 +629,7 @@ export class Viewer {
       this.setXray(this.xray)
       this.setCutaway(this.cutaway)
       this.applyWet()
+      this.drive.audio.setEngineProfile(cached.spec.id)
       if (this.engineOn && !this.drive.active) cached.setEngineLights(1, false)
       this.perf.markShadowDirty()
       this.cb.onBuilt?.(cached)
@@ -664,6 +666,7 @@ export class Viewer {
     this.setXray(this.xray)
     this.setCutaway(this.cutaway)
     this.applyWet()
+    this.drive.audio.setEngineProfile(built.spec.id)
     if (this.engineOn && !this.drive.active) {
       built.setEngineLights(1, false)
     }

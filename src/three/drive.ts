@@ -501,7 +501,10 @@ export class DriveController {
     this.lightRamp = 0
     this.prevHandbrake = false
     this.resetCar(car)
-    if (car) this.attachExhaustFlames(car)
+    if (car) {
+      this.attachExhaustFlames(car)
+      this.audio.setEngineProfile(car.spec.id)
+    }
     this.audio.startEngine(this.camMode === 'cockpit' ? 1 : 0)
     if (car) car.setEngineLights(1, false)
     window.addEventListener('keydown', this.onKeyDown)
