@@ -8,11 +8,12 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { buildCar, type BuiltCar } from './car'
-import { preloadWrapArts } from './livery'
+import { preloadWrapForPattern } from './livery'
 import { DriveController, type Telemetry } from './drive'
 import type { CarSpec } from './specs'
 import { canvas, groundTex } from './tex'
 import type { TireFlexUniforms } from './wheel'
+import { BuiltCarCache, optimizeCarShadows, StudioPerfGovernor } from './optimizer'
 
 export type EnvId = 'studio' | 'white' | 'desert' | 'overcast' | 'sun' | 'forest' | 'garage' | 'rain'
 export type ViewId =
@@ -209,20 +210,29 @@ export class Viewer {
   private studioLightLevel = 0
   private suspOffset = 0
   private pmrem: THREE.PMREMGenerator
-  private envTex: THREE.Texture | null = null
+  private envCache = new Map<EnvId, THREE.Texture>()
+  private carCache = new BuiltCarCache(5)
+  private perf = new StudioPerfGovernor()
+  private lastDpr = 0
+  private lastAoScale = 1
   private tween: { t: number; fromP: THREE.Vector3; toP: THREE.Vector3; fromT: THREE.Vector3; toT: THREE.Vector3 } | null = null
   private raf = 0
   private ro: ResizeObserver
   private clock = new THREE.Clock()
   private token = 0
+  private onControlChange = () => this.perf.notifyInteraction(performance.now())
+  private onTexLoad = () => this.perf.markDirty(false)
 
   constructor(private host: HTMLElement, private cb: ViewerCallbacks = {}) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    const initDpr = Math.min(window.devicePixelRatio, 2)
+    this.lastDpr = initDpr
+    this.renderer.setPixelRatio(initDpr)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.shadowMap.autoUpdate = false
     host.appendChild(this.renderer.domElement)
     this.renderer.domElement.style.display = 'block'
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.05, 200)
@@ -235,21 +245,23 @@ export class Viewer {
     this.controls.maxDistance = 16
     this.controls.maxPolarAngle = Math.PI
     this.controls.autoRotateSpeed = 0.8
+    this.controls.addEventListener('change', this.onControlChange)
+    this.controls.addEventListener('start', this.onControlChange)
+    window.addEventListener('rally:texload', this.onTexLoad)
     this.pmrem = new THREE.PMREMGenerator(this.renderer)
     this.drive = new DriveController(this.scene)
 
-    // Cinematic Post-Processing Pipeline: Render -> Ground-Truth Ambient Occlusion (Interior & Exterior) -> Subtle Optical Bloom -> ACES Output -> SMAA
+    // Cinematic Post-Processing Pipeline: Render -> Ground-Truth Ambient Occlusion (Hero Still 1:1 / Motion 0.55x) -> ACES Output -> SMAA
     const initW = Math.max(1, host.clientWidth || 1280)
     const initH = Math.max(1, host.clientHeight || 720)
-    const dpr = Math.min(window.devicePixelRatio, 2)
-    const rt = new THREE.WebGLRenderTarget(Math.round(initW * dpr), Math.round(initH * dpr), {
+    const rt = new THREE.WebGLRenderTarget(Math.round(initW * initDpr), Math.round(initH * initDpr), {
       type: THREE.HalfFloatType,
     })
     this.composer = new EffectComposer(this.renderer, rt)
-    this.composer.setPixelRatio(dpr)
+    this.composer.setPixelRatio(initDpr)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
 
-    this.gtaoPass = new GTAOPass(this.scene, this.camera, Math.round(initW * dpr), Math.round(initH * dpr))
+    this.gtaoPass = new GTAOPass(this.scene, this.camera, Math.round(initW * initDpr), Math.round(initH * initDpr))
     this.gtaoPass.output = GTAOPass.OUTPUT.Default
     this.gtaoPass.blendIntensity = 0.88
     this.gtaoPass.updateGtaoMaterial({
@@ -349,31 +361,64 @@ export class Viewer {
     this.loop()
   }
 
+  setUiOverlayOpen(open: boolean) {
+    this.perf.setUiOverlayOpen(open)
+  }
+
+  private applyPerfTier(force = false) {
+    const w = this.host.clientWidth || 800
+    const h = this.host.clientHeight || 600
+    const targetDpr = this.perf.effectiveDpr(window.devicePixelRatio, this.drive.active)
+    const dprChanged = Math.abs(targetDpr - this.lastDpr) > 0.04
+    if (force || dprChanged) {
+      this.lastDpr = targetDpr
+      this.renderer.setPixelRatio(targetDpr)
+      this.renderer.setSize(w, h, false)
+      this.composer.setPixelRatio(targetDpr)
+      this.composer.setSize(w, h)
+    }
+    const aoScale = this.perf.tier === 'hero' && !this.drive.active ? 1.0 : 0.55
+    if (force || dprChanged || Math.abs(aoScale - this.lastAoScale) > 0.01) {
+      this.lastAoScale = aoScale
+      const aoW = Math.max(2, Math.round(w * targetDpr * aoScale))
+      const aoH = Math.max(2, Math.round(h * targetDpr * aoScale))
+      this.gtaoPass.setSize(aoW, aoH)
+    }
+  }
+
   resize() {
     const w = this.host.clientWidth || 800
     const h = this.host.clientHeight || 600
-    const dpr = Math.min(window.devicePixelRatio, 2)
+    const dpr = this.perf.effectiveDpr(window.devicePixelRatio, this.drive.active)
+    this.lastDpr = dpr
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(w, h, false)
     this.composer.setPixelRatio(dpr)
     this.composer.setSize(w, h)
+    const aoScale = this.perf.tier === 'hero' && !this.drive.active ? 1.0 : 0.55
+    this.lastAoScale = aoScale
+    this.gtaoPass.setSize(Math.max(2, Math.round(w * dpr * aoScale)), Math.max(2, Math.round(h * dpr * aoScale)))
     this.renderer.domElement.style.width = '100%'
     this.renderer.domElement.style.height = '100%'
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
+    this.perf.markDirty(false)
   }
 
   setEnv(id: EnvId) {
     this.env = id
     const d = DEFS[id]
-    this.envTex?.dispose()
-    const es = envScene(id)
-    this.envTex = this.pmrem.fromScene(es, 0.015).texture
-    es.traverse((o) => {
-      const m = o as THREE.Mesh
-      if (m.geometry) m.geometry.dispose()
-    })
-    this.scene.environment = this.envTex
+    let tex = this.envCache.get(id)
+    if (!tex) {
+      const es = envScene(id)
+      tex = this.pmrem.fromScene(es, 0.015).texture
+      es.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (m.geometry) m.geometry.dispose()
+      })
+      this.envCache.set(id, tex)
+    }
+    this.scene.environment = tex
     this.scene.environmentIntensity = d.envInt
     this.scene.background = new THREE.Color(d.bg)
     this.scene.fog = this.drive.active ? new THREE.Fog(d.bg, 45, 220) : d.fog ? new THREE.Fog(d.bg, d.fog[0], d.fog[1]) : null
@@ -388,19 +433,21 @@ export class Viewer {
     fm.map = d.ground === 'studio' ? null : groundTex(d.ground, d.ground === 'sand' ? 28 : 16)
     fm.color.setHex(d.groundColor)
     fm.roughness = d.groundRough
-    fm.metalness = d.ground === 'studio' ? 0.0 : 0.0
+    fm.metalness = 0.0
     fm.envMapIntensity = id === 'rain' ? 1.4 : 0.7
     fm.needsUpdate = true
-    ;(this.floor.material as THREE.MeshStandardMaterial).alphaMap = d.ground === 'studio' ? radialAlpha() : null
+    fm.alphaMap = d.ground === 'studio' ? radialAlpha() : null
     fm.transparent = d.ground === 'studio'
     this.rainOn = id === 'rain'
     this.rain.visible = this.rainOn
     this.applyWet()
+    this.perf.markShadowDirty()
   }
 
   setWet(v: boolean) {
     this.wet = v
     this.applyWet()
+    this.perf.markDirty(false)
   }
   private applyWet() {
     const on = this.wet || this.env === 'rain'
@@ -428,11 +475,14 @@ export class Viewer {
       }
       mm.needsUpdate = true
     })
+    optimizeCarShadows(this.car.root)
+    this.perf.markShadowDirty()
   }
 
   setCutaway(v: boolean) {
     this.cutaway = v
     if (this.car) this.car.greenhouse.visible = !v
+    this.perf.markShadowDirty()
   }
 
   /** Detects whether the viewer camera is physically inside the car cabin (smoothly switches interior/exterior audio!) */
@@ -461,10 +511,14 @@ export class Viewer {
       this.drive.audio.startEngine(this.isCameraInsideCabin() ? 1 : 0)
     } else {
       this.drive.audio.stopEngine()
-      this.car?.setEngineLights(0, false)
-      const leds = this.car?.interior.userData.shiftLeds as { mat: THREE.MeshStandardMaterial; t: number }[] | undefined
-      leds?.forEach((l) => (l.mat.emissiveIntensity = 0.08))
+      if (this.car) {
+        this.car.setEngineLights(0, false)
+        const leds = this.car.interior.userData.shiftLeds as { mat: THREE.MeshStandardMaterial; t: number }[] | undefined
+        leds?.forEach((l) => (l.mat.emissiveIntensity = 0.08))
+        updateLive(this.car.interior, { rpm: 0, speed: 0, gear: 'N', boost: 0, throttle: 0, brake: false, running: false }, 0, true)
+      }
     }
+    this.perf.markDirty(false)
     this.cb.onEngineChange?.(on)
   }
 
@@ -474,6 +528,7 @@ export class Viewer {
     if (!this.engineOn) this.setEngineOn(true)
     this.studioRevTimer = 1.05
     this.drive.audio.triggerBlip(1.0)
+    this.perf.markDirty(false)
     setTimeout(() => {
       if (this.engineOn && !this.drive.active) {
         this.drive.audio.triggerBov(1.35)
@@ -509,9 +564,13 @@ export class Viewer {
       this.camera.far = 200
       this.setEnv(this.env)
       this.applyStudioStance()
+      if (this.car) {
+        updateLive(this.car.interior, { rpm: 0, speed: 0, gear: 'N', boost: 0, throttle: 0, brake: false, running: false }, 0, true)
+      }
       this.setView('front34', true)
       this.cb.onTelemetry?.(null)
     }
+    this.perf.markShadowDirty()
   }
 
   /** Applies realistic curb-weight pneumatic tire squish + suspension offset in Studio mode */
@@ -547,16 +606,46 @@ export class Viewer {
   setSuspensionOffset(meters: number) {
     this.suspOffset = meters
     this.applyStudioStance()
+    this.perf.markShadowDirty()
   }
 
   async loadCar(spec: CarSpec) {
     const tk = ++this.token
+    const cached = this.carCache.get(spec.id)
+
+    if (cached) {
+      if (this.car && this.car !== cached) {
+        this.car.setEngineLights(0, false)
+        this.scene.remove(this.car.root)
+      }
+      this.car = cached
+      this.suspOffset = 0
+      this.scene.add(cached.root)
+      optimizeCarShadows(cached.root)
+      this.contact.scale.set(cached.dims.length + 0.55, cached.dims.width + 0.42, 1)
+      this.contact.position.x = 0.0
+      this.applyStudioStance()
+      this.setXray(this.xray)
+      this.setCutaway(this.cutaway)
+      this.applyWet()
+      if (this.engineOn && !this.drive.active) cached.setEngineLights(1, false)
+      this.perf.markShadowDirty()
+      this.cb.onBuilt?.(cached)
+      this.cb.onLoading?.(false)
+      if (this.drive.active) this.drive.start(cached)
+      else this.setView('front34', true)
+      return
+    }
+
     this.cb.onLoading?.(true)
-    await preloadWrapArts()
-    await new Promise((r) => setTimeout(r, 30))
+    await preloadWrapForPattern(spec.livery.pattern)
+    // Yield cleanly so closing menu & spinner paint at 60fps before heavy synchronous mesh/CSG build
+    await new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 12)))
+    if (tk !== this.token) return
+
     if (this.car) {
+      this.car.setEngineLights(0, false)
       this.scene.remove(this.car.root)
-      this.car.dispose()
       this.car = null
     }
     const built = buildCar(spec)
@@ -564,16 +653,11 @@ export class Viewer {
       built.dispose()
       return
     }
+    optimizeCarShadows(built.root)
     this.car = built
+    this.carCache.set(spec.id, built, spec.id)
     this.suspOffset = 0
     this.scene.add(built.root)
-    built.root.traverse((o) => {
-      const m = o as THREE.Mesh
-      if (m.isMesh) {
-        m.castShadow = m.castShadow && !(m.material as THREE.Material)?.transparent
-        m.receiveShadow = true
-      }
-    })
     this.contact.scale.set(built.dims.length + 0.55, built.dims.width + 0.42, 1)
     this.contact.position.x = 0.0
     this.applyStudioStance()
@@ -583,6 +667,7 @@ export class Viewer {
     if (this.engineOn && !this.drive.active) {
       built.setEngineLights(1, false)
     }
+    this.perf.markShadowDirty()
     this.cb.onBuilt?.(built)
     this.cb.onLoading?.(false)
     if (this.drive.active) {
@@ -639,8 +724,10 @@ export class Viewer {
       this.camera.position.copy(pos)
       this.controls.target.copy(tgt)
       this.tween = null
+      this.perf.markDirty(false)
     } else {
       this.tween = { t: 0, fromP: this.camera.position.clone(), toP: pos.clone(), fromT: this.controls.target.clone(), toT: tgt.clone() }
+      this.perf.notifyInteraction(performance.now())
     }
   }
 
@@ -653,6 +740,12 @@ export class Viewer {
   }
 
   snapshot() {
+    this.perf.tier = 'hero'
+    this.applyPerfTier(true)
+    if (this.perf.shadowDirty) {
+      this.renderer.shadowMap.needsUpdate = true
+      this.perf.shadowDirty = false
+    }
     this.composer.render()
     return this.renderer.domElement.toDataURL('image/png')
   }
@@ -660,10 +753,14 @@ export class Viewer {
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop)
     if (this.paused) return
+    const now = performance.now()
     const dt = Math.min(0.05, this.clock.getDelta())
+
+    let cameraMoved = false
     if (this.drive.active && this.car) {
       const tel = this.drive.update(dt, this.car, this.camera, this.key, this.contact)
       this.cb.onTelemetry?.(tel)
+      cameraMoved = true
     } else {
       if (this.tween) {
         this.tween.t = Math.min(1, this.tween.t + dt / 1.1)
@@ -671,9 +768,10 @@ export class Viewer {
         this.camera.position.lerpVectors(this.tween.fromP, this.tween.toP, e)
         this.controls.target.lerpVectors(this.tween.fromT, this.tween.toT, e)
         if (this.tween.t >= 1) this.tween = null
+        cameraMoved = true
       }
       this.controls.autoRotate = this.spin
-      this.controls.update()
+      if (this.controls.update()) cameraMoved = true
       if (this.car) {
         const w = this.car.wheels
         if (this.spinWheels) {
@@ -693,7 +791,7 @@ export class Viewer {
             const targetRpm = this.studioRevTimer > 0.45 ? 7300 : 1250
             this.studioRpm = THREE.MathUtils.lerp(this.studioRpm, targetRpm, 1 - Math.exp(-dt * 10))
           } else {
-            this.studioRpm = THREE.MathUtils.lerp(this.studioRpm, 1120 + Math.sin(performance.now() * 0.012) * 55, 1 - Math.exp(-dt * 8))
+            this.studioRpm = THREE.MathUtils.lerp(this.studioRpm, 1120 + Math.sin(now * 0.012) * 55, 1 - Math.exp(-dt * 8))
           }
           const leds = this.car.interior.userData.shiftLeds as { mat: THREE.MeshStandardMaterial; t: number }[] | undefined
           if (leds) {
@@ -714,25 +812,39 @@ export class Viewer {
             braking: false,
             airborne: false,
           })
+          updateLive(this.car.interior, { rpm: this.studioRpm, speed: 0, gear: 'N', boost: this.studioRevTimer > 0.35 ? 1.4 : 0, throttle: this.studioRevTimer > 0.45 ? 0.95 : 0, brake: false, running: true }, dt)
         } else if (this.studioLightLevel > 0) {
           this.studioLightLevel = Math.max(0, this.studioLightLevel - dt * 4.5)
           this.car.setEngineLights(this.studioLightLevel, false)
         }
-        // live cockpit displays in Studio Mode (idle / revving telemetry)
-        updateLive(this.car.interior, { rpm: this.engineOn ? this.studioRpm : 0, speed: 0, gear: 'N', boost: this.studioRevTimer > 0.35 ? 1.4 : 0, throttle: this.studioRevTimer > 0.45 ? 0.95 : 0, brake: false, running: this.engineOn }, dt)
-        // Studio Mode live desert breeze + engine rev micro-vibration on flexible safety whip & cloth flag
-        this.car.updateWhip?.(dt, {
-          vx: this.spinWheels ? 16 : 0,
-          vz: 0,
-          ax: this.studioRevTimer > 0.45 ? 4.5 : 0,
-          ay: 0,
-          heaveVel: 0,
-          rpm: this.engineOn ? this.studioRpm : 0,
-          engineOn: this.engineOn,
-          time: performance.now() * 0.001,
-        })
       }
     }
+
+    const decision = this.perf.evaluateFrame(now, {
+      driving: this.drive.active,
+      tweening: this.tween !== null,
+      spin: this.spin,
+      spinWheels: this.spinWheels,
+      engineOn: this.engineOn,
+      rainOn: this.rainOn,
+      hasWhip: Boolean(this.car?.updateWhip),
+      cameraMoved,
+      lightFading: this.studioLightLevel > 0 && !this.engineOn,
+    })
+
+    if (!this.drive.active && this.car?.updateWhip && decision.shouldTickWhip) {
+      this.car.updateWhip(dt, {
+        vx: this.spinWheels ? 16 : 0,
+        vz: 0,
+        ax: this.studioRevTimer > 0.45 ? 4.5 : 0,
+        ay: 0,
+        heaveVel: 0,
+        rpm: this.engineOn ? this.studioRpm : 0,
+        engineOn: this.engineOn,
+        time: now * 0.001,
+      })
+    }
+
     if (this.rainOn) {
       const p = this.rain.geometry.attributes.position as THREE.BufferAttribute
       for (let i = 0; i < p.count; i += 2) {
@@ -742,16 +854,34 @@ export class Viewer {
         p.setY(i + 1, y + 0.35)
       }
       p.needsUpdate = true
-      this.rain.position.set(this.camera.position.x * 0.0, 0, 0)
+      this.rain.position.set(0, 0, 0)
     }
+
+    if (!decision.shouldRender) return
+
+    this.applyPerfTier(decision.tierChanged)
+    if (this.perf.shadowDirty) {
+      this.renderer.shadowMap.needsUpdate = true
+      this.perf.shadowDirty = false
+    }
+    const t0 = performance.now()
     this.composer.render()
+    this.perf.recordFrameTime(performance.now() - t0, this.perf.tier === 'motion' || this.drive.active)
   }
   spinWheels = false
   paused = false
 
   dispose() {
     cancelAnimationFrame(this.raf)
+    window.removeEventListener('rally:texload', this.onTexLoad)
+    this.controls.removeEventListener('change', this.onControlChange)
+    this.controls.removeEventListener('start', this.onControlChange)
     this.drive.audio.dispose()
+    this.carCache.disposeAll()
+    this.car = null
+    this.envCache.forEach((t) => t.dispose())
+    this.envCache.clear()
+    this.pmrem.dispose()
     this.ro.disconnect()
     this.controls.dispose()
     this.composer.dispose()

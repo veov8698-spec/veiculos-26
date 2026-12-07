@@ -19,11 +19,11 @@ export interface LiveData {
 export type LiveKind = 'cluster' | 'center' | 'trip' | 'rear'
 
 const SIZES: Record<LiveKind, [number, number, number, number]> = {
-  // canvas w, h, design scale, refresh period (s)
-  cluster: [1280, 512, 1.25, 1 / 20],
-  center: [1280, 740, 1.25, 1 / 12],
-  trip: [1280, 664, 1.25, 1 / 6],
-  rear: [1280, 640, 1.25, 1 / 14],
+  // Exact 1:1 native cockpit display resolution (sharp LCD, 36% smaller GPU upload & zero mipmap stall!)
+  cluster: [1024, 410, 1.0, 1 / 15],
+  center: [1024, 592, 1.0, 1 / 10],
+  trip: [1024, 532, 1.0, 1 / 5],
+  rear: [1024, 512, 1.0, 1 / 10],
 }
 
 const f2 = (n: number, d = 0) => n.toFixed(d)
@@ -49,21 +49,29 @@ export class LiveScreen {
     this.ctx = this.canvas.getContext('2d')!
     this.sc = sc
     this.period = p
-    this.tex = toTex(this.canvas, { aniso: 16 })
+    this.tex = toTex(this.canvas, { aniso: 4 })
+    // Disabling per-upload mipmap regeneration eliminates GPU stalls and keeps LCD digits razor-sharp!
+    this.tex.generateMipmaps = false
+    this.tex.minFilter = THREE.LinearFilter
+    this.tex.magFilter = THREE.LinearFilter
     this.draw({ rpm: 1000, speed: 0, gear: 'N', boost: 0, throttle: 0, brake: false, running: false })
     this.tex.needsUpdate = true
   }
 
-  update(dt: number, d: LiveData) {
+  update(dt: number, d: LiveData, force = false) {
     this.t += dt
-    this.trip += (d.speed / 3.6) * dt / 1000
+    this.trip += ((d.speed / 3.6) * dt) / 1000
     this.acc += dt
-    if (this.acc < this.period) return
+    if (!force && this.acc < this.period) return
     this.acc = 0
     this.hist.push(d.rpm)
     if (this.hist.length > 140) this.hist.shift()
     this.draw(d)
     this.tex.needsUpdate = true
+  }
+
+  dispose() {
+    this.tex.dispose()
   }
 
   private draw(d: LiveData) {
@@ -420,9 +428,16 @@ export function createLive(kind: LiveKind, name: string) {
 const idle: LiveData = { rpm: 0, speed: 0, gear: 'N', boost: 0, throttle: 0, brake: false, running: false }
 
 /** call every frame with the latest telemetry; screens refresh at their own cadence */
-export function updateLive(interior: THREE.Object3D | undefined, d: Partial<LiveData> | null, dt: number) {
+export function updateLive(interior: THREE.Object3D | undefined, d: Partial<LiveData> | null, dt: number, force = false) {
   const screens = interior?.userData.live as LiveScreen[] | undefined
   if (!screens) return
   const data = { ...idle, ...(d ?? {}) }
-  for (const s of screens) s.update(dt, data)
+  for (const s of screens) s.update(dt, data, force)
+}
+
+/** disposes all GPU canvas textures owned by a car's live cockpit screens */
+export function disposeLive(interior: THREE.Object3D | undefined) {
+  const screens = interior?.userData.live as LiveScreen[] | undefined
+  if (!screens) return
+  for (const s of screens) s.dispose()
 }

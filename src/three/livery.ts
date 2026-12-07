@@ -85,21 +85,48 @@ const wrapImgs: Record<WrapKey, HTMLImageElement | null> = {
   sandrider: null,
   falcon: null,
 }
+const wrapPromises: Partial<Record<WrapKey, Promise<void>>> = {}
 let preloadPromise: Promise<void> | null = null
+let bgPrefetchStarted = false
+
+function loadWrapKey(key: WrapKey): Promise<void> {
+  if (wrapImgs[key]) return Promise.resolve()
+  if (wrapPromises[key]) return wrapPromises[key]!
+  const p = new Promise<void>((resolve) => {
+    const img = new Image()
+    img.decoding = 'async'
+    img.onload = () => {
+      wrapImgs[key] = img
+      resolve()
+    }
+    img.onerror = () => resolve()
+    img.src = WRAP_URLS[key]
+  })
+  wrapPromises[key] = p
+  return p
+}
+
+/** Loads ONLY the wrap image needed by the target car immediately, then quietly prefetches the rest during browser idle time */
+export function preloadWrapForPattern(pattern: number): Promise<void> {
+  const key = getArtConfig(pattern).key
+  if (!bgPrefetchStarted) {
+    bgPrefetchStarted = true
+    const keys = (Object.keys(WRAP_URLS) as WrapKey[]).filter((k) => k !== key)
+    const schedule = (fn: () => void) =>
+      typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 250)
+    const next = () => {
+      const k = keys.shift()
+      if (!k) return
+      loadWrapKey(k).then(() => schedule(next))
+    }
+    setTimeout(() => schedule(next), 400)
+  }
+  return loadWrapKey(key)
+}
 
 export function preloadWrapArts(): Promise<void> {
   if (preloadPromise) return preloadPromise
-  const loadOne = (key: WrapKey, url: string) =>
-    new Promise<void>((resolve) => {
-      const img = new Image()
-      img.onload = () => {
-        wrapImgs[key] = img
-        resolve()
-      }
-      img.onerror = () => resolve()
-      img.src = url
-    })
-  preloadPromise = Promise.all((Object.keys(WRAP_URLS) as WrapKey[]).map((k) => loadOne(k, WRAP_URLS[k]))).then(() => undefined)
+  preloadPromise = Promise.all((Object.keys(WRAP_URLS) as WrapKey[]).map((k) => loadWrapKey(k))).then(() => undefined)
   return preloadPromise
 }
 

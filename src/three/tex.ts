@@ -1353,27 +1353,44 @@ export function groundTex(kind: 'gravel' | 'asphalt' | 'forest' | 'concrete' | '
 }
 
 // ---------------------------------------------------------------------------
-// Real PBR image maps (CC0, ambientCG) — shared decoded image, per-use texture settings
+// Real PBR image maps (CC0, ambientCG) — shared decoded image AND shared GPU texture per (url, srgb, repeat, aniso)
 const imgCache = new Map<string, HTMLImageElement>()
-export function imgTex(url: string, o: { srgb?: boolean; repeat?: [number, number]; aniso?: number } = {}) {
-  const t = new THREE.Texture()
-  t.colorSpace = o.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
-  t.wrapS = t.wrapT = THREE.RepeatWrapping
+export function imgTex(url: string, o: { srgb?: boolean; repeat?: [number, number]; aniso?: number; noCache?: boolean } = {}) {
+  const srgb = Boolean(o.srgb)
   const r = o.repeat ?? [1, 1]
+  const aniso = o.aniso ?? 8
+  const key = `img|${url}|${srgb ? 1 : 0}|${r[0]}|${r[1]}|${aniso}`
+  if (!o.noCache) {
+    const hit = cache.get(key)
+    if (hit) return hit
+  }
+  const t = new THREE.Texture()
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
   t.repeat.set(r[0], r[1])
-  t.anisotropy = o.aniso ?? 8
+  t.anisotropy = aniso
+  if (!o.noCache) cache.set(key, t)
+
   let img = imgCache.get(url)
   if (!img) {
     img = new Image()
+    img.decoding = 'async'
     img.src = url
     imgCache.set(url, img)
   }
   const apply = () => {
     t.image = img!
     t.needsUpdate = true
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('rally:texload'))
+    }
   }
-  if (img.complete && img.naturalWidth) apply()
-  else img.addEventListener('load', apply, { once: true })
+  if (img.complete && img.naturalWidth) {
+    t.image = img
+    t.needsUpdate = true
+  } else {
+    img.addEventListener('load', apply, { once: true })
+  }
   return t
 }
 

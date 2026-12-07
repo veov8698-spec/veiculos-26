@@ -118,7 +118,7 @@ export function SettingsPanel(p: PanelProps) {
   return (
     <>
       <div className="absolute inset-0 z-30" onClick={p.onClose} />
-      <aside className="absolute z-40 right-3 top-3 bottom-3 w-[min(380px,calc(100%-1.5rem))] flex flex-col rounded-2xl bg-[#0c0d10]/95 backdrop-blur-xl border border-white/10 shadow-2xl animate-[slideR_.25s_ease-out] overflow-hidden">
+      <aside className="absolute z-40 right-3 top-3 bottom-3 w-[min(380px,calc(100%-1.5rem))] flex flex-col rounded-2xl bg-[#0b0d12]/[0.97] border border-white/10 shadow-2xl animate-[slideR_.18s_ease-out] overflow-hidden [contain:layout_paint]">
         <div className="flex items-center gap-1 px-3 pt-3">
           <div className="flex flex-1 p-1 rounded-xl bg-white/[0.05]">
             {TABS.map(([k, l]) => (

@@ -53,6 +53,10 @@ export default function App() {
     [idx, pick],
   )
 
+  useEffect(() => {
+    viewer.current?.setUiOverlayOpen(menu && !driving)
+  }, [menu, driving])
+
   // ← / → switch cars (only outside driving mode)
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -201,7 +205,7 @@ export default function App() {
       )}
 
       {loading && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm pointer-events-none">
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/55 pointer-events-none">
           <div className="text-center">
             <div className="w-9 h-9 mx-auto border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
             <div className="mt-3 text-xs tracking-wide text-zinc-300">Construindo veículo…</div>

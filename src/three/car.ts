@@ -10,6 +10,7 @@ import type { CarSpec } from './specs'
 import { buildWheel } from './wheel'
 import { buildAxle, buildEngine, buildFrontEnd, buildUnderbody } from './chassis'
 import { buildInterior, type Cabin } from './interior'
+import { disposeLive } from './cockpitLive'
 import { buildDesertWhip, type BuiltDesertWhip, type WhipPhysicsInput } from './desertWhip'
 import {
   buildMudFlap,
@@ -3509,6 +3510,7 @@ export function buildCar(s: CarSpec): BuiltCar {
     lv.chromeSide?.dispose()
     lv.chromeSideL?.dispose()
     lv.chromeTop?.dispose()
+    disposeLive(interior)
     desertWhip?.dispose()
   }
   const exAnchorZ = s.exhaustKind === 'centerDual' || s.exhaustKind === 'centerOval' ? 0 : s.tipZ
