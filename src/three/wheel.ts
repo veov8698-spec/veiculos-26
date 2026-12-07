@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Mats } from './materials'
-import { sidewallTex, rimLipTex, imgTex, type TireKind } from './tex'
+import { sidewallTex, rimLipTex, wheelBrakeDustTex, scuffTex, imgTex, type TireKind } from './tex'
 import rubberR from './assets/rubber_r.jpg'
 import rubberN from './assets/rubber_n.jpg'
 import { cylBetween } from './geo'
@@ -389,7 +389,13 @@ function buildRim(s: WheelSpec, M: Mats) {
   ].map(([r, z]) => new THREE.Vector2(r, z))
   const lip = new THREE.LatheGeometry(lipProf, 96)
   lip.rotateX(Math.PI / 2)
-  g.add(new THREE.Mesh(lip, M.aluminium))
+  // Subtle kerb & gravel stage wear on the diamond-cut outer flange ("pouca coisa" — realistic light luster scuffing)
+  const rimLipMat = M.aluminium.clone()
+  rimLipMat.name = 'MI_Rim_OuterFlange_LightWear'
+  rimLipMat.roughness = 0.34 + s.wear * 0.06
+  rimLipMat.bumpMap = scuffTex([6, 2], 0.9 + s.wear * 0.4, 'rimlipwear')
+  rimLipMat.bumpScale = 0.16
+  g.add(new THREE.Mesh(lip, rimLipMat))
 
   const pinMat = new THREE.MeshStandardMaterial({ color: s.band, roughness: 0.3, metalness: 0.4 })
   pinMat.name = 'MI_Rim_AccentStripe'
@@ -397,20 +403,20 @@ function buildRim(s: WheelSpec, M: Mats) {
   pinRing.position.z = hw - 0.001
   g.add(pinRing)
 
-  // Motorsport lateral rim-flange stencil lettering (OZ / Speedline WRC style) on selected competition cars
-  if (s.stencil !== false) {
+  // Motorsport lateral rim-flange stencil lettering + subtle kerb/gravel wear ring (wear applies gently on ALL wheels!)
+  {
     const S_SEG = 96
     const lPos: number[] = []
     const lUv: number[] = []
     const lIdx: number[] = []
     const r0 = rr - 0.026,
       z0 = hw - 0.0225
-    const r1 = rr - 0.006,
-      z1 = hw - 0.014
+    const r1 = rr - 0.005,
+      z1 = hw - 0.0135
     for (let k = 0; k <= 1; k++) {
       const rk = k === 0 ? r0 : r1
       const zk = k === 0 ? z0 : z1
-      const rUv = k === 0 ? 0.81 : 0.99
+      const rUv = k === 0 ? 0.81 : 0.995
       for (let i = 0; i <= S_SEG; i++) {
         const a = (i / S_SEG) * Math.PI * 2
         lPos.push(rk * Math.cos(a), rk * Math.sin(a), zk)
@@ -432,13 +438,14 @@ function buildRim(s: WheelSpec, M: Mats) {
     const cRim = new THREE.Color(s.rimColor ?? 0xc8cdd6)
     const hsl = { h: 0, s: 0, l: 0 }
     cRim.getHSL(hsl)
-    // Outer lip is brushed aluminium (light), unless wheel is dark painted aero
+    const showStencil = s.stencil !== false
     const lipDecMat = new THREE.MeshStandardMaterial({
-      map: rimLipTex(s.band, hsl.l < 0.25),
+      map: rimLipTex(s.band, hsl.l < 0.25, showStencil, Math.max(0.35, s.wear)),
       transparent: true,
-      alphaTest: 0.08,
-      roughness: 0.28,
-      metalness: 0.1,
+      alphaTest: 0.02,
+      roughness: 0.42,
+      metalness: 0.14,
+      depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -486,6 +493,26 @@ function buildRim(s: WheelSpec, M: Mats) {
   const dishMesh = new THREE.Mesh(dishGeo, s.style === 'aero' ? faceMat : M.aluminiumDark)
   dishMesh.name = 'Rim_ClosedDish'
   g.add(dishMesh)
+
+  // Subtle realistic brake-dust & lug-pocket wear patina disc seated cleanly over the inner wheel dish
+  {
+    const dustMat = new THREE.MeshStandardMaterial({
+      map: wheelBrakeDustTex(Math.max(0.3, s.wear)),
+      transparent: true,
+      opacity: 0.42 + s.wear * 0.22,
+      roughness: 0.94,
+      metalness: 0.02,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+    dustMat.name = 'MI_Rim_BrakeDustWear'
+    const dustDisc = new THREE.Mesh(new THREE.RingGeometry(rHub * 0.42, rr * 0.86, 48), dustMat)
+    dustDisc.name = 'Rim_BrakeDustAO'
+    dustDisc.position.z = zFace - 0.002
+    g.add(dustDisc)
+  }
 
   // Sculpted 3D forged spokes on outer face
   const geos: THREE.BufferGeometry[] = []

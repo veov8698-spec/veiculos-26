@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Mats } from './materials'
 import { barBetween, bentTube, cylBetween, extrudeShape, roundedRect, slab, type V3 } from './geo'
-import { plateTex, lampOpticsTex } from './tex'
+import { plateTex, lampOpticsTex, mudflapTex } from './tex'
 
 const mesh = (g: THREE.BufferGeometry, m: THREE.Material, name?: string) => {
   const o = new THREE.Mesh(g, m)
@@ -1422,95 +1422,174 @@ export function exhaustSystem(
   return g
 }
 
-/** Contoured WRC flexible polyurethane rally mudflap with brushed aluminium arch bracket, hex bolts & livery stripe */
-export function buildMudFlap(width: number, height: number, side: 1 | -1, accentHex: string, M: Mats): THREE.Group {
+/**
+ * Contoured WRC / Dakar flexible pebbled polyurethane rally mudflap anchored SOLIDLY into the rear wheel-well liner:
+ * - Subdivided curved 6mm flexible apron with normalized [0..1] UVs & photorealistic vulcanized rubber/dust/badge texture
+ * - Folded brushed-aluminium L-channel mounting rail bolted solidly back into the fender arch wall (ZERO floating!)
+ * - 4 recessed stainless flange-head hex bolts + washers
+ * - Braided-steel anti-sail stay cable anchoring the lower-rear corner back toward the chassis sill/bumper rail
+ */
+export function buildMudFlap(
+  width: number,
+  height: number,
+  side: 1 | -1,
+  accentHex: string,
+  M: Mats,
+  dirtLevel = 0.25,
+  isDesert = false,
+): THREE.Group {
   const g = new THREE.Group()
   g.name = side > 0 ? 'MudFlap_R' : 'MudFlap_L'
   const w = width
   const h = height
-  const r = 0.022
+  const thick = isDesert ? 0.008 : 0.006
 
-  // Sculpted asymmetric rally apron shape in XY, then rotated to YZ plane (z = side * outboard)
-  const sh = new THREE.Shape()
-  sh.moveTo(-w * 0.42, 0) // inboard top (tucked inside arch)
-  sh.lineTo(w * 0.48, 0) // outboard top (flush with fender arch lip)
-  sh.lineTo(w * 0.52, -h * 0.68) // slight rally flare outward
-  sh.lineTo(w * 0.44, -h + r) // angled race stone-cut corner
-  sh.quadraticCurveTo(w * 0.42, -h, w * 0.34, -h)
-  sh.lineTo(-w * 0.36 + r, -h)
-  sh.quadraticCurveTo(-w * 0.44, -h, -w * 0.44, -h + r)
-  sh.closePath()
+  // Build subdivided 3D flexible apron grid (nu across width Z, nv top-to-bottom Y) with smooth aerodynamic rearward sweep & crisp UVs
+  const nu = 12,
+    nv = 16
+  const pos: number[] = []
+  const uvs: number[] = []
+  const idx: number[] = []
 
-  const flapGeo = new THREE.ExtrudeGeometry(sh, {
-    depth: 0.006,
-    bevelEnabled: true,
-    bevelThickness: 0.0015,
-    bevelSize: 0.0015,
-    bevelSegments: 2,
+  // Helper evaluating contoured rally apron width & sweep at (u ∈ [0,1] inboard->outboard, v ∈ [0,1] top->bottom)
+  const evalPt = (u: number, v: number, faceSign: 1 | -1): [number, number, number] => {
+    // Taper slightly outward down the flap and round the bottom corners organically
+    const cornerCut = v > 0.88 ? Math.pow((v - 0.88) / 0.12, 2) * 0.075 : 0
+    const zIn = -w * 0.48 + cornerCut * w
+    const flare = Math.sin(v * Math.PI * 0.72) * 0.055 * w
+    const zOut = w * 0.5 + flare - cornerCut * w
+    const zLocal = zIn + (zOut - zIn) * u
+    const yLocal = -v * h
+    // Smooth rearward flexible airflow curve + slight transverse stiffness crown
+    const flexX = -0.024 * v * v - 0.006 * v
+    const crownX = 0.003 * Math.sin(u * Math.PI) * (1 - v * 0.4)
+    const xLocal = flexX + crownX + faceSign * (thick * 0.5)
+    return [xLocal, yLocal, side * zLocal]
+  }
+
+  const row = nu + 1
+  const pushFace = (faceSign: 1 | -1) => {
+    const base = pos.length / 3
+    for (let j = 0; j <= nv; j++) {
+      const v = j / nv
+      for (let i = 0; i <= nu; i++) {
+        const u = i / nu
+        const [x, y, z] = evalPt(u, v, faceSign)
+        pos.push(x, y, z)
+        // Mirror U on front/back so printed text reads upright on rear-facing side (faceSign = -1)
+        const uTex = faceSign < 0 ? (side > 0 ? 1 - u : u) : side > 0 ? u : 1 - u
+        uvs.push(uTex, 1 - v)
+      }
+    }
+    const flip = (faceSign > 0) !== (side > 0)
+    for (let j = 0; j < nv; j++) {
+      for (let i = 0; i < nu; i++) {
+        const a = base + j * row + i
+        const b = a + 1
+        const c = a + row
+        const d = c + 1
+        if (flip) idx.push(a, d, b, a, c, d)
+        else idx.push(a, b, d, a, d, c)
+      }
+    }
+    return base
+  }
+
+  const bFront = pushFace(1)
+  const bBack = pushFace(-1)
+
+  // Stitch watertight perimeter edge bevel walls (top, bottom, inboard, outboard)
+  const stitchEdge = (ringA: number[], ringB: number[], invert: boolean) => {
+    for (let k = 0; k < ringA.length - 1; k++) {
+      const a0 = ringA[k],
+        a1 = ringA[k + 1],
+        b0 = ringB[k],
+        b1 = ringB[k + 1]
+      if (invert) idx.push(a0, b1, a1, a0, b0, b1)
+      else idx.push(a0, a1, b1, a0, b1, b0)
+    }
+  }
+  const fTop: number[] = [],
+    bTop: number[] = [],
+    fBot: number[] = [],
+    bBot: number[] = []
+  for (let i = 0; i <= nu; i++) {
+    fTop.push(bFront + i)
+    bTop.push(bBack + i)
+    fBot.push(bFront + nv * row + i)
+    bBot.push(bBack + nv * row + i)
+  }
+  const fLeft: number[] = [],
+    bLeft: number[] = [],
+    fRight: number[] = [],
+    bRight: number[] = []
+  for (let j = 0; j <= nv; j++) {
+    fLeft.push(bFront + j * row)
+    bLeft.push(bBack + j * row)
+    fRight.push(bFront + j * row + nu)
+    bRight.push(bBack + j * row + nu)
+  }
+  stitchEdge(fTop, bTop, side < 0)
+  stitchEdge(fBot, bBot, side > 0)
+  stitchEdge(fLeft, bLeft, side > 0)
+  stitchEdge(fRight, bRight, side < 0)
+
+  const flapGeo = new THREE.BufferGeometry()
+  flapGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  flapGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  flapGeo.setIndex(idx)
+  flapGeo.computeVertexNormals()
+
+  const mfMaps = mudflapTex(accentHex, dirtLevel)
+  const flapMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: mfMaps.map,
+    bumpMap: mfMaps.bumpMap,
+    bumpScale: 0.0045,
+    roughnessMap: mfMaps.roughnessMap,
+    roughness: 0.94,
+    metalness: 0.04,
+    envMapIntensity: 0.55,
   })
-  // Rotate so shape X -> world Z * side, extrusion depth -> world X
-  flapGeo.rotateY(side > 0 ? -Math.PI / 2 : Math.PI / 2)
-  if (side < 0) {
-    // Preserve exact inboard/outboard profile on left side without negative scale!
-    const shL = new THREE.Shape()
-    shL.moveTo(w * 0.42, 0)
-    shL.lineTo(-w * 0.48, 0)
-    shL.lineTo(-w * 0.52, -h * 0.68)
-    shL.lineTo(-w * 0.44, -h + r)
-    shL.quadraticCurveTo(-w * 0.42, -h, -w * 0.34, -h)
-    shL.lineTo(w * 0.36 - r, -h)
-    shL.quadraticCurveTo(w * 0.44, -h, w * 0.44, -h + r)
-    shL.closePath()
-    const gL = new THREE.ExtrudeGeometry(shL, {
-      depth: 0.006,
-      bevelEnabled: true,
-      bevelThickness: 0.0015,
-      bevelSize: 0.0015,
-      bevelSegments: 2,
-    })
-    gL.rotateY(Math.PI / 2)
-    flapGeo.dispose()
-    const flap = mesh(gL, M.rubberBlack, 'MudFlap_Apron')
-    // Subtle rearward airflow flex
-    const p = gL.attributes.position
-    for (let i = 0; i < p.count; i++) {
-      const py = p.getY(i)
-      const t = Math.max(0, -py / h)
-      p.setX(i, p.getX(i) - 0.022 * t * t)
-    }
-    gL.computeVertexNormals()
-    g.add(flap)
-  } else {
-    const p = flapGeo.attributes.position
-    for (let i = 0; i < p.count; i++) {
-      const py = p.getY(i)
-      const t = Math.max(0, -py / h)
-      p.setX(i, p.getX(i) - 0.022 * t * t)
-    }
-    flapGeo.computeVertexNormals()
-    const flap = mesh(flapGeo, M.rubberBlack, 'MudFlap_Apron')
-    g.add(flap)
-  }
+  flapMat.name = 'MI_MudFlap_Polyurethane'
+  const flap = mesh(flapGeo, flapMat, 'MudFlap_Apron')
+  g.add(flap)
 
-  // Brushed aluminium fender-arch mounting bracket + 4 stainless hex bolts
-  const brk = mesh(new THREE.BoxGeometry(0.014, 0.042, w * 0.86), M.aluminium, 'MudFlap_Bracket')
-  brk.position.set(0.002, -0.022, side * w * 0.02)
-  g.add(brk)
+  // Heavy folded brushed-aluminium L-channel mounting rail clamping the top edge AND extending solidly back into the fender/arch wall!
+  const railW = w * 0.94
+  const railVert = mesh(new THREE.BoxGeometry(0.015, 0.044, railW), M.aluminium, 'MudFlap_MountRail')
+  railVert.position.set(0.001, -0.02, side * 0.004)
+  // Rearward structural mounting flange tucking 5.5 cm deep into the real rear fender/wheel-well liner (ZERO floating gap!)
+  const railFlange = mesh(new THREE.BoxGeometry(0.058, 0.012, railW * 0.96), M.aluminiumDark, 'MudFlap_ArchFlange')
+  railFlange.position.set(-0.024, 0.001, side * 0.004)
+  // Upper gusseted inner-liner weld plate extending slightly upward into the body shell behind the flare
+  const linerPlate = mesh(new THREE.BoxGeometry(0.014, 0.068, railW * 0.88), M.satinBlack, 'MudFlap_InnerLinerTab')
+  linerPlate.position.set(-0.046, 0.024, side * 0.002)
+  g.add(railVert, railFlange, linerPlate)
 
+  // 4 Recessed stainless hex flange mounting bolts + wide fender washers
   for (let i = 0; i < 4; i++) {
-    const bz = side * (-w * 0.3 + (i / 3) * w * 0.64)
-    const bolt = mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.018, 6), M.stainless, 'MudFlap_Bolt')
+    const bz = side * (-railW * 0.38 + (i / 3) * railW * 0.76)
+    const washer = mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.004, 12), M.stainless, 'MudFlap_Washer')
+    washer.rotation.z = Math.PI / 2
+    washer.position.set(-0.007, -0.022, bz)
+    const bolt = mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.019, 6), M.stainless, 'MudFlap_Bolt')
     bolt.rotation.z = Math.PI / 2
-    bolt.position.set(-0.002, -0.024, bz)
-    g.add(bolt)
+    bolt.position.set(-0.002, -0.022, bz)
+    g.add(washer, bolt)
   }
 
-  // Colored motorsport lower corner accent stripe
-  const stripeMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.45, metalness: 0.1 })
-  stripeMat.name = 'MI_MudFlap_Accent'
-  const stripe = mesh(new THREE.BoxGeometry(0.0085, 0.018, w * 0.62), stripeMat, 'MudFlap_Stripe')
-  stripe.position.set(-0.021, -h + 0.032, side * w * 0.04)
-  g.add(stripe)
+  // Authentic WRC / Dakar braided-steel anti-sail stay cable anchoring lower-outer rear face back up to the chassis sill/bumper!
+  const eyeZ = side * (w * 0.34)
+  const eyePos = new THREE.Vector3(-0.024, -h * 0.72, eyeZ)
+  const anchorPos = new THREE.Vector3(-0.145, -h * 0.14, side * (w * 0.22))
+  const clevis = mesh(new THREE.BoxGeometry(0.014, 0.016, 0.018), M.stainless, 'MudFlap_CableClevis')
+  clevis.position.copy(eyePos)
+  const stayCable = cylBetween(eyePos, anchorPos, 0.0024, M.stainless, 6)
+  stayCable.name = 'MudFlap_AntiSailCable'
+  const chassisTab = mesh(new THREE.BoxGeometry(0.018, 0.02, 0.016), M.steelPainted, 'MudFlap_CableAnchor')
+  chassisTab.position.copy(anchorPos)
+  g.add(clevis, stayCable, chassisTab)
 
   return g
 }

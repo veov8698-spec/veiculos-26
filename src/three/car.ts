@@ -291,6 +291,8 @@ export function buildCar(s: CarSpec): BuiltCar {
     beltY: s.beltF,
     noseTop: s.hoodNose,
     roofY: s.yr,
+    y0: s.y0,
+    isDesert,
     fx: s.wb / 2,
     rx: -s.wb / 2,
     Ra,
@@ -444,19 +446,59 @@ export function buildCar(s: CarSpec): BuiltCar {
       })
     }
   }
-  // hood vents
+  // Dynamic hood vents CSG cutouts (tailored to each car's exact hood length — clean smooth bonnet when hoodVents === 'none'!)
   const hoodTop = (x: number) => m.top(x) + m.crown(x)
-  const hvx = xF - 0.95
-  if (s.hoodVents === 'louvers') {
-    for (const sd of [-1, 1])
-      for (let i = 0; i < 5; i++) {
-        const x = hvx - 0.1 + i * 0.065
-        cuts.push({ geo: new THREE.BoxGeometry(0.03, 0.12, 0.3), mat: hole, p: [x, hoodTop(x) + 0.0, sd * 0.36], r: [0, 0, -0.25] })
-      }
+  const hoodXBack = s.xa + 0.16
+  const hoodXFront = xF - 0.24
+  const hoodSpan = Math.max(0.58, hoodXFront - hoodXBack)
+  const hvx = hoodXBack + hoodSpan * 0.48
+  const hoodSlope = Math.atan2(hoodTop(hvx + 0.18) - hoodTop(hvx - 0.18), 0.36)
+  const hvHw = m.hw(hvx)
+  if (s.hoodVents === 'scoop') {
+    // Subaru WRC molded central intercooler scoop throat + twin side extractor cutouts
+    cuts.push({ geo: new THREE.BoxGeometry(0.18, 0.13, 0.44), mat: hole, p: [hvx + 0.12, hoodTop(hvx + 0.12) - 0.015, 0], r: [0, 0, hoodSlope] })
+    const zSideV = Math.min(0.46, hvHw * 0.5)
+    for (const sd of [-1, 1]) {
+      cuts.push({ geo: new THREE.BoxGeometry(0.24, 0.12, 0.16), mat: hole, p: [hvx + 0.01, m.topYatZ(hvx + 0.01, zSideV) - 0.015, sd * zSideV], r: [0, 0, hoodSlope] })
+    }
+  } else if (s.hoodVents === 'aeroDucts') {
+    // Audi RS Q e-tron twin deep sunken trapezoidal aerodynamic hood extractor bays!
+    const zDuct = Math.min(0.36, hvHw * 0.41)
+    for (const sd of [-1, 1]) {
+      cuts.push({
+        geo: new THREE.BoxGeometry(Math.min(0.42, hoodSpan * 0.52), 0.14, 0.24),
+        mat: hole,
+        p: [hvx + 0.02, m.topYatZ(hvx + 0.02, zDuct) - 0.02, sd * zDuct],
+        r: [0, sd * 0.11, hoodSlope - 0.05],
+      })
+    }
+  } else if (s.hoodVents === 'louvers') {
+    const zLv = Math.min(0.38, hvHw * 0.43)
+    for (const sd of [-1, 1]) {
+      cuts.push({
+        geo: new THREE.BoxGeometry(Math.min(0.34, hoodSpan * 0.44), 0.11, 0.25),
+        mat: hole,
+        p: [hvx, m.topYatZ(hvx, zLv) - 0.018, sd * zLv],
+        r: [0, 0, hoodSlope - 0.04],
+      })
+    }
   } else if (s.hoodVents === 'center') {
-    cuts.push({ geo: new THREE.BoxGeometry(0.42, 0.12, 0.58), mat: hole, p: [hvx, hoodTop(hvx) + 0.0, 0], r: [0, 0, -0.12] })
+    cuts.push({
+      geo: new THREE.BoxGeometry(Math.min(0.42, hoodSpan * 0.5), 0.13, Math.min(0.56, hvHw * 0.62)),
+      mat: hole,
+      p: [hvx, hoodTop(hvx) - 0.02, 0],
+      r: [0, 0, hoodSlope - 0.04],
+    })
   } else if (s.hoodVents === 'nostril') {
-    for (const sd of [-1, 1]) cuts.push({ geo: new THREE.BoxGeometry(0.4, 0.12, 0.16), mat: hole, p: [hvx, hoodTop(hvx), sd * 0.3], r: [0, 0, -0.14] })
+    const zNs = Math.min(0.32, hvHw * 0.37)
+    for (const sd of [-1, 1]) {
+      cuts.push({
+        geo: new THREE.BoxGeometry(Math.min(0.38, hoodSpan * 0.46), 0.11, 0.17),
+        mat: hole,
+        p: [hvx, m.topYatZ(hvx, zNs) - 0.018, sd * zNs],
+        r: [0, sd * 0.08, hoodSlope - 0.04],
+      })
+    }
   }
 
   // Rear Taillight reference dimensions + Clean Inset CSG Recessed Optical Pockets (REAL 30mm physical depth behind clear glass!)
@@ -1402,16 +1444,344 @@ export function buildCar(s: CarSpec): BuiltCar {
     ledBarLens.position.set(xTip + 0.094, yBump + 0.225, 0)
     noseGrp.add(ledBarH, ledBarLens)
   }
-  // hood pins + shut lines
+  // ============================================================
+  // DYNAMIC 3D MOLDED HOOD AIR INTAKES & AERODYNAMIC EXTRACTORS
+  // Conforms seamlessly to m.topYatZ(x, |z|); uses M.paint for body-molded sheet-metal shells
+  // ('none' leaves a clean sculpted smooth bonnet so not every vehicle has vents!)
+  // ============================================================
+  if (s.hoodVents !== 'none') {
+    const hvGrp = new THREE.Group()
+    hvGrp.name = `HoodAero_${s.hoodVents}`
+    trimGrp.add(hvGrp)
+
+    /** Builds a watertight hood-conformal parametric 3D molded shell (normal +Y upward) */
+    const buildHoodMolding = (
+      nu: number,
+      nv: number,
+      evalPt: (u: number, v: number) => [number, number, number],
+      mat: THREE.Material,
+      name: string,
+    ) => {
+      const pos: number[] = []
+      const idx: number[] = []
+      const row = nu + 1
+      for (let j = 0; j <= nv; j++) {
+        const v = j / nv
+        for (let i = 0; i <= nu; i++) {
+          const u = i / nu
+          const [x, y, z] = evalPt(u, v)
+          pos.push(x, y, z)
+        }
+      }
+      for (let j = 0; j < nv; j++) {
+        for (let i = 0; i < nu; i++) {
+          const a = j * row + i
+          const b = a + 1
+          const c = a + row
+          const d = c + 1
+          // Outward +Y normal when u increases along +X and v increases along +Z
+          idx.push(a, c, d, a, d, b)
+        }
+      }
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      g.setIndex(idx)
+      g.computeVertexNormals()
+      const o = mesh(g, mat, name)
+      hvGrp.add(o)
+      return o
+    }
+
+    /** Builds a flush conformal 4-sided carbon bezel frame around a rectangular/trapezoidal hood duct */
+    const addHoodFrame = (
+      x0: number,
+      x1: number,
+      zCenter: number,
+      halfWBack: number,
+      halfWFront: number,
+      yawShift: number,
+      frameW: number,
+      frameH: number,
+      mat: THREE.Material,
+      name: string,
+    ) => {
+      const zMidAt = (t: number) => zCenter + (t - 0.5) * yawShift
+      const hwAt = (t: number) => lerp(halfWBack, halfWFront, t)
+      const ptAt = (t: number, sZ: number, extraH = frameH): V3 => {
+        const x = lerp(x0, x1, t)
+        const z = zMidAt(t) + sZ * (hwAt(t) + frameW * 0.5)
+        return [x, m.topYatZ(x, Math.abs(z)) + extraH, z]
+      }
+      // Left & right sculpted rails + front & rear lip bars hugging exact hood contour!
+      for (const sZ of [-1, 1]) {
+        const railPts: V3[] = []
+        for (let k = 0; k <= 8; k++) railPts.push(ptAt(k / 8, sZ, frameH * (0.65 + 0.35 * Math.sin((k / 8) * Math.PI))))
+        hvGrp.add(mesh(bentTube(railPts, frameW * 0.52, 0.014, 10, 28), mat, `${name}_SideRail`))
+      }
+      for (const tEnd of [0, 1]) {
+        const barPts: V3[] = []
+        for (let k = 0; k <= 6; k++) {
+          const sZ = lerp(-1, 1, k / 6)
+          barPts.push(ptAt(tEnd, sZ, frameH * 0.72))
+        }
+        hvGrp.add(mesh(bentTube(barPts, frameW * 0.48, 0.012, 8, 18), mat, `${name}_EndLip`))
+      }
+    }
+
+    if (s.hoodVents === 'scoop') {
+      // ------------------------------------------------------------------
+      // SUBARU IMPREZA WRC STYLE: Molded Body-Painted Central Intercooler Hood Scoop + Twin Molded Side Vents!
+      // ------------------------------------------------------------------
+      const scLen = Math.min(0.56, hoodSpan * 0.64)
+      const xBack = hvx - scLen * 0.54
+      const xFront = hvx + scLen * 0.46
+      const scH = isDesert ? 0.088 : 0.076
+      const hwRear = Math.min(0.32, hvHw * 0.36)
+      const hwFront = hwRear * 0.86
+
+      // 1) Sculpted M.paint rolled-lip raised intercooler hood scoop shell (blends smoothly into bonnet!)
+      buildHoodMolding(
+        24,
+        28,
+        (u, v) => {
+          const vn = v * 2 - 1 // -1 .. +1
+          const absV = Math.abs(vn)
+          // Final u ∈ [0.88..1.0] rolls smoothly inward into the intake mouth for realistic thick sheet-metal lip!
+          const uExt = Math.min(1, u / 0.88)
+          const rollT = Math.max(0, (u - 0.88) / 0.12)
+          const x = lerp(xBack, xFront, uExt) - rollT * 0.048
+          const halfW = lerp(hwRear, hwFront, uExt) * (1 - rollT * 0.08)
+          const z = vn * halfW
+          // Smooth teardrop rise from rear -> tall sculpted crest at mouth -> rolled inward top lip
+          const hLong = Math.pow(smoothstep(0.0, 0.72, uExt), 0.88) * (1 - rollT * 0.22)
+          // Flat-topped muscular Subaru cross-section with soft filleted outer skirt tucking into the hood
+          const skirt = Math.pow(Math.max(0, 1 - Math.pow(absV, 3.0)), 0.52)
+          const tuck = (1 - skirt) * -0.006 - (1 - smoothstep(0.0, 0.14, uExt)) * 0.005
+          const yBase = m.topYatZ(x, Math.abs(z))
+          return [x, yBase + scH * hLong * skirt + tuck, z]
+        },
+        M.paint,
+        'HoodScoop_MoldedShell',
+      )
+
+      // 2) Dark satin inner mouth shroud, recessed woven intercooler mesh & twin horizontal splitter vanes!
+      const mouthW = hwFront * 1.54
+      const yMouthBase = m.topYatZ(xFront - 0.02, 0)
+      const mouthFloor = mesh(new THREE.BoxGeometry(0.16, 0.012, mouthW * 1.06), M.satinBlack, 'HoodScoop_MouthFloor')
+      mouthFloor.position.set(xFront - 0.06, yMouthBase - 0.004, 0)
+      mouthFloor.rotation.z = hoodSlope - 0.12
+      hvGrp.add(mouthFloor)
+
+      const mouthMesh = mesh(new THREE.BoxGeometry(0.01, scH * 0.74, mouthW * 0.96), M.meshGrille, 'HoodScoop_IntercoolerMesh')
+      mouthMesh.position.set(xFront - 0.055, yMouthBase + scH * 0.34, 0)
+      mouthMesh.rotation.z = 0.16
+      hvGrp.add(mouthMesh)
+
+      // Outer matte-black inner intake duct cheek walls + horizontal aerodynamic splitter vanes
+      for (const sd of [-1, 1]) {
+        const wall = mesh(new THREE.BoxGeometry(0.12, scH * 0.72, 0.014), M.satinBlack, 'HoodScoop_MouthCheek')
+        wall.position.set(xFront - 0.055, yMouthBase + scH * 0.32, sd * mouthW * 0.49)
+        hvGrp.add(wall)
+      }
+      for (const vFrac of [0.24, 0.52]) {
+        const vane = mesh(new THREE.BoxGeometry(0.072, 0.006, mouthW * 0.96), M.aluminiumDark, 'HoodScoop_SplitterVane')
+        vane.position.set(xFront - 0.035, yMouthBase + scH * vFrac, 0)
+        vane.rotation.z = hoodSlope + 0.05
+        hvGrp.add(vane)
+      }
+
+      // 3) Twin Subaru-style molded M.paint lateral hood vents flanking the center scoop!
+      const zSideV = Math.min(0.46, hvHw * 0.5)
+      const svLen = Math.min(0.26, hoodSpan * 0.34)
+      const svHW = 0.088
+      for (const sd of [-1, 1]) {
+        const zc = sd * zSideV
+        // Molded painted surround rim tapering flush into hood around each lateral vent
+        addHoodFrame(hvx - svLen * 0.5, hvx + svLen * 0.5, zc, svHW, svHW * 0.88, -sd * 0.012, 0.022, 0.014, M.paint, 'HoodSideVent_MoldedBezel')
+        const yBay = m.topYatZ(hvx, zSideV)
+        const pocketMesh = mesh(new THREE.BoxGeometry(svLen * 0.92, 0.008, svHW * 1.8), M.meshGrille, 'HoodSideVent_Mesh')
+        pocketMesh.position.set(hvx, yBay - 0.014, zc)
+        pocketMesh.rotation.z = hoodSlope
+        hvGrp.add(pocketMesh)
+        for (let k = 0; k < 3; k++) {
+          const lx = lerp(hvx - svLen * 0.34, hvx + svLen * 0.34, k / 2)
+          const ly = m.topYatZ(lx, zSideV) + 0.003
+          const lv = mesh(new THREE.BoxGeometry(0.032, 0.006, svHW * 1.82), M.carbonGloss, 'HoodSideVent_Louver')
+          lv.position.set(lx, ly, zc)
+          lv.rotation.z = hoodSlope - 0.32
+          hvGrp.add(lv)
+        }
+      }
+    } else if (s.hoodVents === 'aeroDucts') {
+      // ------------------------------------------------------------------
+      // AUDI RS Q e-tron DAKAR STYLE: Twin Deep Sunken Trapezoidal Aerodynamic Carbon-Louvered Hood Extractor Ducts
+      // framed by sculpted raised M.paint bonnet cheek blisters!
+      // ------------------------------------------------------------------
+      const ductLen = Math.min(0.44, hoodSpan * 0.54)
+      const x0 = hvx - ductLen * 0.46
+      const x1 = hvx + ductLen * 0.54
+      const zDuct = Math.min(0.36, hvHw * 0.41)
+      const yawShift = 0.048 // slight outward V-flare toward front like Audi RS Q hood!
+      const hwBack = 0.112
+      const hwFront = 0.132
+
+      for (const sd of [-1, 1]) {
+        const zc = sd * zDuct
+        // 1) Sculpted raised M.paint outer & inner bonnet cheek blisters molding organically out of the hood!
+        for (const cheekSide of [-1, 1]) {
+          buildHoodMolding(
+            14,
+            8,
+            (u, v) => {
+              const x = lerp(x0 - 0.06, x1 + 0.07, u)
+              const tMid = THREE.MathUtils.clamp((x - x0) / Math.max(0.05, x1 - x0), 0, 1)
+              const zEdge = zc + (tMid - 0.5) * sd * yawShift + cheekSide * (lerp(hwBack, hwFront, tMid) + 0.014)
+              const zOff = cheekSide * lerp(-0.008, 0.088, v)
+              const z = zEdge + zOff
+              const envU = Math.sin(u * Math.PI)
+              const envV = Math.sin(v * Math.PI)
+              const hRidge = 0.022 * Math.pow(envU, 0.72) * Math.pow(envV, 0.85) - (1 - envV) * 0.004
+              return [x, m.topYatZ(x, Math.abs(z)) + hRidge, z]
+            },
+            M.paint,
+            'HoodAeroDuct_SculptedCrease',
+          )
+        }
+
+        // 2) Flush curved satin-carbon trapezoidal perimeter surround bezel
+        addHoodFrame(x0, x1, zc, hwBack, hwFront, sd * yawShift, 0.018, 0.006, M.carbonGloss, 'HoodAeroDuct_CarbonBezel')
+
+        // 3) Deep sloped aerodynamic internal duct chute + dark mesh floor
+        const yChute = m.topYatZ(hvx + 0.02, zDuct)
+        const chuteFloor = mesh(new THREE.BoxGeometry(ductLen * 0.96, 0.01, hwFront * 1.9), M.satinBlack, 'HoodAeroDuct_Floor')
+        chuteFloor.position.set(hvx + 0.02, yChute - 0.032, zc)
+        chuteFloor.rotation.y = sd * 0.11
+        chuteFloor.rotation.z = hoodSlope - 0.14
+        const chuteMesh = mesh(new THREE.BoxGeometry(ductLen * 0.88, 0.008, hwBack * 1.82), M.meshGrille, 'HoodAeroDuct_Mesh')
+        chuteMesh.position.set(hvx + 0.02, yChute - 0.022, zc)
+        chuteMesh.rotation.y = sd * 0.11
+        chuteMesh.rotation.z = hoodSlope - 0.12
+        hvGrp.add(chuteFloor, chuteMesh)
+
+        // 4) 6 crisp angled carbon aerodynamic extraction louvers spanning the sunken throat!
+        for (let k = 0; k < 6; k++) {
+          const tk = (k + 0.5) / 6
+          const lx = lerp(x0 + 0.03, x1 - 0.03, tk)
+          const lz = zc + (tk - 0.5) * sd * yawShift
+          const lw = lerp(hwBack, hwFront, tk) * 1.86
+          const ly = m.topYatZ(lx, Math.abs(lz)) - 0.006
+          const vane = mesh(new THREE.BoxGeometry(0.038, 0.0065, lw), M.carbonGloss, 'HoodAeroDuct_CarbonVane')
+          vane.position.set(lx, ly, lz)
+          vane.rotation.y = sd * 0.11
+          vane.rotation.z = hoodSlope - 0.38
+          hvGrp.add(vane)
+        }
+      }
+    } else if (s.hoodVents === 'center') {
+      // ------------------------------------------------------------------
+      // WIDE FLUSH CENTRAL AERODYNAMIC EXTRACTOR BAY (painted rear ramp fairing + carbon frame + twin strakes + 6 louvers!)
+      // ------------------------------------------------------------------
+      const cLen = Math.min(0.42, hoodSpan * 0.5)
+      const x0 = hvx - cLen * 0.5
+      const x1 = hvx + cLen * 0.5
+      const cHW = Math.min(0.28, hvHw * 0.31)
+
+      // Subtle molded painted trailing aero kick-up fairing behind the central extractor
+      buildHoodMolding(
+        10,
+        16,
+        (u, v) => {
+          const vn = v * 2 - 1
+          const x = lerp(x0 - 0.14, x0 + 0.015, u)
+          const z = vn * (cHW + 0.05)
+          const skirt = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(vn), 3.0)), 0.55)
+          const ramp = smoothstep(0.0, 0.9, u) * (1 - smoothstep(0.92, 1.0, u) * 0.3)
+          return [x, m.topYatZ(x, Math.abs(z)) + 0.022 * ramp * skirt - 0.004 * (1 - skirt), z]
+        },
+        M.paint,
+        'HoodCenterVent_AeroFairing',
+      )
+
+      addHoodFrame(x0, x1, 0, cHW, cHW * 0.92, 0, 0.02, 0.007, M.carbonGloss, 'HoodCenterVent_CarbonBezel')
+
+      const yC = hoodTop(hvx)
+      const cMesh = mesh(new THREE.BoxGeometry(cLen * 0.92, 0.008, cHW * 1.9), M.meshGrille, 'HoodCenterVent_Mesh')
+      cMesh.position.set(hvx, yC - 0.022, 0)
+      cMesh.rotation.z = hoodSlope - 0.06
+      hvGrp.add(cMesh)
+
+      for (const sd of [-1, 1]) {
+        const strake = mesh(new THREE.BoxGeometry(cLen * 0.96, 0.02, 0.011), M.carbonGloss, 'HoodCenterVent_Strake')
+        strake.position.set(hvx, m.topYatZ(hvx, cHW * 0.36) - 0.002, sd * cHW * 0.36)
+        strake.rotation.z = hoodSlope - 0.04
+        hvGrp.add(strake)
+      }
+      for (let k = 0; k < 6; k++) {
+        const tk = (k + 0.5) / 6
+        const lx = lerp(x0 + 0.025, x1 - 0.025, tk)
+        const ly = hoodTop(lx) - 0.004
+        const vane = mesh(new THREE.BoxGeometry(0.036, 0.006, cHW * 1.88), M.carbonGloss, 'HoodCenterVent_Louver')
+        vane.position.set(lx, ly, 0)
+        vane.rotation.z = hoodSlope - 0.36
+        hvGrp.add(vane)
+      }
+    } else if (s.hoodVents === 'louvers') {
+      // ------------------------------------------------------------------
+      // TWIN FLUSH CARBON-BEVELED EXTRACTION LOUVER BAYS (replaces raw cutouts!)
+      // ------------------------------------------------------------------
+      const lvLen = Math.min(0.34, hoodSpan * 0.44)
+      const x0 = hvx - lvLen * 0.5
+      const x1 = hvx + lvLen * 0.5
+      const zLv = Math.min(0.38, hvHw * 0.43)
+      const lvHW = 0.12
+      for (const sd of [-1, 1]) {
+        const zc = sd * zLv
+        addHoodFrame(x0, x1, zc, lvHW, lvHW * 0.94, 0, 0.016, 0.005, M.carbonGloss, 'HoodLouvers_Bezel')
+        const lMesh = mesh(new THREE.BoxGeometry(lvLen * 0.92, 0.008, lvHW * 1.85), M.meshGrille, 'HoodLouvers_Mesh')
+        lMesh.position.set(hvx, m.topYatZ(hvx, zLv) - 0.02, zc)
+        lMesh.rotation.z = hoodSlope - 0.04
+        hvGrp.add(lMesh)
+        for (let k = 0; k < 5; k++) {
+          const lx = lerp(x0 + 0.03, x1 - 0.03, k / 4)
+          const ly = m.topYatZ(lx, zLv) - 0.002
+          const blade = mesh(new THREE.BoxGeometry(0.036, 0.006, lvHW * 1.84), M.carbonGloss, 'HoodLouvers_Blade')
+          blade.position.set(lx, ly, zc)
+          blade.rotation.z = hoodSlope - 0.34
+          hvGrp.add(blade)
+        }
+      }
+    } else if (s.hoodVents === 'nostril') {
+      // ------------------------------------------------------------------
+      // TWIN SCULPTED NACA AERODYNAMIC RAM-AIR DUCTS (teardrop painted cheeks + sunken carbon throats!)
+      // ------------------------------------------------------------------
+      const nLen = Math.min(0.38, hoodSpan * 0.46)
+      const x0 = hvx - nLen * 0.5
+      const x1 = hvx + nLen * 0.5
+      const zNs = Math.min(0.32, hvHw * 0.37)
+      for (const sd of [-1, 1]) {
+        const zc = sd * zNs
+        addHoodFrame(x0, x1, zc, 0.092, 0.052, sd * 0.024, 0.016, 0.007, M.carbonGloss, 'HoodNACA_Bezel')
+        const nMesh = mesh(new THREE.BoxGeometry(nLen * 0.88, 0.008, 0.145), M.meshGrille, 'HoodNACA_Mesh')
+        nMesh.position.set(hvx, m.topYatZ(hvx, zNs) - 0.02, zc)
+        nMesh.rotation.y = sd * 0.08
+        nMesh.rotation.z = hoodSlope - 0.1
+        const divider = mesh(new THREE.BoxGeometry(nLen * 0.82, 0.016, 0.01), M.paint, 'HoodNACA_CenterVane')
+        divider.position.set(hvx, m.topYatZ(hvx, zNs) - 0.002, zc)
+        divider.rotation.y = sd * 0.08
+        divider.rotation.z = hoodSlope - 0.05
+        hvGrp.add(nMesh, divider)
+      }
+    }
+  }
+
+  // hood pins + shut lines (positioned cleanly outboard so they NEVER overlap hood scoops or aero ducts!)
   {
+    const px = xF - 0.36
+    const zPin = Math.min(0.56, m.hw(px) * 0.64)
     for (const sd of [-1, 1]) {
-      const px = xF - 0.5
       const pin = hoodPin(M)
-      pin.position.set(px, m.topYatZ(px, 0.42), sd * 0.42)
+      pin.position.set(px, m.topYatZ(px, zPin), sd * zPin)
       trimGrp.add(pin)
-      const pin2 = hoodPin(M)
-      pin2.position.set(s.xa + 0.5, m.topYatZ(s.xa + 0.5, 0.42), sd * 0.42)
-      trimGrp.add(pin2)
     }
     // (bonnet shut-line is painted flush in the paint shader - see makePaint uHood)
   }
@@ -1705,12 +2075,21 @@ export function buildCar(s: CarSpec): BuiltCar {
           trimGrp.add(rv)
         }
       }
-      // Contoured WRC flexible mudflap bolted right onto the lower wheel arch lip!
+      // Contoured WRC / Dakar flexible textured mudflap bolted SOLIDLY into the rear wheel-well inner wall & fender lip (ZERO floating!)
       if (s.mudFlaps) {
-        const flapTopY = Math.max(T.R * 0.92, m.bot(wx - Ra + 0.04) + 0.1)
-        const flapH = isDesert && wx < 0 ? Math.max(0.28, flapTopY - T.R * 0.32) : Math.max(0.15, flapTopY - T.R * 0.32)
-        const mf = buildMudFlap(T.w + 0.045, flapH, sd, s.livery.a1, M)
-        mf.position.set(wx - Ra + 0.055, flapTopY, sd * (ht + 0.01))
+        const yMount = Math.max(T.R * 0.84, m.bot(wx - Ra * 0.85) + 0.068)
+        const dyArch = THREE.MathUtils.clamp(yMount - T.R, -Ra * 0.82, Ra * 0.82)
+        const dxArch = Math.sqrt(Math.max(0.02, Ra * Ra - dyArch * dyArch))
+        const xMount = Math.max(xR + 0.068, wx - dxArch - 0.016)
+        const zSurf = m.surfaceZ(xMount, yMount)
+        const zOut = zSurf + (isDesert ? 0.018 : 0.009)
+        const zIn = Math.max(0.28, ht - T.w * 0.44)
+        const flapW = Math.max(T.w + 0.025, zOut - zIn)
+        const zMid = (zOut + zIn) * 0.5
+        const yBottom = Math.max(isDesert ? 0.16 : 0.095, T.R * 0.3)
+        const flapH = THREE.MathUtils.clamp(yMount - yBottom, 0.14, isDesert ? 0.42 : 0.25)
+        const mf = buildMudFlap(flapW, flapH, sd, s.livery.a1, M, s.dirt, isDesert)
+        mf.position.set(xMount, yMount, sd * zMid)
         trimGrp.add(mf)
       }
     }

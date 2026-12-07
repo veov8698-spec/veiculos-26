@@ -541,9 +541,10 @@ export function sidewallTex(kind: TireKind, band: string, size: string, ratio: n
   })
 }
 
-/** Polar transparent decal texture for lateral rim-flange motorsport lettering (OZ / Speedline WRC style) with subtle stone-chip wear */
-export function rimLipTex(accent: string, lightText: boolean) {
-  return memo(`rimLip:${accent}:${lightText ? 1 : 0}:v2`, () => {
+/** Polar transparent decal texture for lateral rim-flange motorsport lettering (OZ / Speedline WRC style) + subtle realistic kerb/gravel wear */
+export function rimLipTex(accent: string, lightText: boolean, showStencil = true, wearLevel = 0.55) {
+  const wTag = Math.round(wearLevel * 10)
+  return memo(`rimLip:${accent}:${lightText ? 1 : 0}:${showStencil ? 1 : 0}:${wTag}:v3`, () => {
     const S = 1024
     const c = canvas(S, S)
     const ctx = c.getContext('2d')!
@@ -551,42 +552,277 @@ export function rimLipTex(accent: string, lightText: boolean) {
     const R = S / 2
     ctx.clearRect(0, 0, S, S)
 
-    const txtCol = lightText ? '#eef1f6' : '#12151a'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-
-    // RingGeometry(rr * 0.80, rr * 0.99) maps UV radius linearly from 0.80/0.99 (~0.808) to 1.0 of R!
     const rText = R * 0.905
-    ctx.font = `italic 900 ${Math.round(R * 0.066)}px "Arial Black", Impact, Arial, sans-serif`
-    ctx.fillStyle = txtCol
-    arcText(ctx, 'KAIRO  CORSE  ·  FORGED  WRC', cx, cx, rText, -Math.PI / 2, false)
-    arcText(ctx, 'RALLY1  MAGNESIUM  SPEC', cx, cx, rText, Math.PI / 2, true)
+    if (showStencil) {
+      const txtCol = lightText ? '#eef1f6' : '#12151a'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
 
-    // Accent motorsport hash ticks at 0 and PI
-    ctx.fillStyle = accent
-    ctx.font = `900 ${Math.round(R * 0.062)}px "Arial Black", Arial, sans-serif`
-    arcText(ctx, '///  FIA', cx, cx, rText, 0, false)
-    arcText(ctx, 'WRC  ///', cx, cx, rText, Math.PI, false)
+      // RingGeometry(rr * 0.80, rr * 0.99) maps UV radius linearly from 0.80/0.99 (~0.808) to 1.0 of R!
+      ctx.font = `italic 900 ${Math.round(R * 0.066)}px "Arial Black", Impact, Arial, sans-serif`
+      ctx.fillStyle = txtCol
+      arcText(ctx, 'KAIRO  CORSE  ·  FORGED  WRC', cx, cx, rText, -Math.PI / 2, false)
+      arcText(ctx, 'RALLY1  MAGNESIUM  SPEC', cx, cx, rText, Math.PI / 2, true)
 
-    // Subtle stone-chip & kerb-nick wear erasing tiny flecks out of the rim flange lettering!
-    ctx.save()
-    ctx.globalCompositeOperation = 'destination-out'
-    for (let i = 0; i < 95; i++) {
-      const a = rnd() * Math.PI * 2
-      const rr = rText + (rnd() - 0.5) * R * 0.08
-      const px = cx + Math.cos(a) * rr
-      const py = cx + Math.sin(a) * rr
-      ctx.strokeStyle = `rgba(0,0,0,${0.35 + rnd() * 0.5})`
-      ctx.lineWidth = 1.2 + rnd() * 2.4
-      ctx.beginPath()
-      ctx.moveTo(px, py)
-      ctx.lineTo(px + (rnd() - 0.5) * 14, py + (rnd() - 0.5) * 14)
-      ctx.stroke()
+      // Accent motorsport hash ticks at 0 and PI
+      ctx.fillStyle = accent
+      ctx.font = `900 ${Math.round(R * 0.062)}px "Arial Black", Arial, sans-serif`
+      arcText(ctx, '///  FIA', cx, cx, rText, 0, false)
+      arcText(ctx, 'WRC  ///', cx, cx, rText, Math.PI, false)
+
+      // Subtle stone-chip micro-nicks erasing tiny flecks out of the rim flange lettering
+      ctx.save()
+      ctx.globalCompositeOperation = 'destination-out'
+      const chipN = Math.round(55 + wearLevel * 45)
+      for (let i = 0; i < chipN; i++) {
+        const a = rnd() * Math.PI * 2
+        const rr = rText + (rnd() - 0.5) * R * 0.075
+        const px = cx + Math.cos(a) * rr
+        const py = cx + Math.sin(a) * rr
+        ctx.strokeStyle = `rgba(0,0,0,${0.25 + rnd() * 0.45})`
+        ctx.lineWidth = 1.0 + rnd() * 1.9
+        ctx.beginPath()
+        ctx.moveTo(px, py)
+        ctx.lineTo(px + (rnd() - 0.5) * 11, py + (rnd() - 0.5) * 11)
+        ctx.stroke()
+      }
+      ctx.restore()
     }
-    ctx.restore()
+
+    // Subtle realistic kerb-edge & gravel rash micro-scuffs on outer bead edge ("pouca coisa" — localized, never trashed)
+    const rashClusters = Math.round(3 + wearLevel * 3)
+    for (let k = 0; k < rashClusters; k++) {
+      const aBase = rnd() * Math.PI * 2
+      const span = 0.09 + rnd() * 0.18
+      for (let j = 0; j < 7; j++) {
+        const rr = R * (0.955 + rnd() * 0.038)
+        const a0 = aBase + (rnd() - 0.5) * span
+        const a1 = a0 + 0.018 + rnd() * 0.065
+        ctx.strokeStyle = j % 3 === 0 ? `rgba(218,224,232,${0.22 + rnd() * 0.24})` : `rgba(38,34,30,${0.14 + rnd() * 0.18})`
+        ctx.lineWidth = 0.9 + rnd() * 1.8
+        ctx.beginPath()
+        ctx.arc(cx, cx, rr, a0, a1)
+        ctx.stroke()
+      }
+    }
+
+    // Very soft radial brake-dust darkening right along the inner rim-flange corner
+    const dustGrd = ctx.createRadialGradient(cx, cx, R * 0.805, cx, cx, R * 0.885)
+    dustGrd.addColorStop(0, `rgba(22,19,16,${0.16 + wearLevel * 0.14})`)
+    dustGrd.addColorStop(0.55, `rgba(26,22,18,${0.06 + wearLevel * 0.06})`)
+    dustGrd.addColorStop(1, 'rgba(26,22,18,0)')
+    ctx.fillStyle = dustGrd
+    ctx.beginPath()
+    ctx.arc(cx, cx, R * 0.89, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Tiny scattered dark gravel specks around the outer lip
+    for (let i = 0; i < Math.round(40 + wearLevel * 40); i++) {
+      const a = rnd() * Math.PI * 2
+      const rr = R * (0.83 + rnd() * 0.15)
+      ctx.fillStyle = i % 2 === 0 ? `rgba(24,20,16,${0.14 + rnd() * 0.16})` : `rgba(185,178,168,${0.09 + rnd() * 0.12})`
+      ctx.fillRect(cx + Math.cos(a) * rr, cx + Math.sin(a) * rr, 1.5 + rnd() * 2.2, 1.2 + rnd() * 2.0)
+    }
 
     return toTex(c, { aniso: 16 })
   })
+}
+
+/** Subtle polar brake-dust & lug-pocket wear overlay for wheel faces (soft soot darkening in crevices + faint radial rotor streaks) */
+export function wheelBrakeDustTex(wearLevel = 0.5) {
+  const wTag = Math.round(wearLevel * 10)
+  return memo(`wheelBrakeDust:${wTag}:v1`, () => {
+    const S = 512
+    const c = canvas(S, S)
+    const g = c.getContext('2d')!
+    const cx = S / 2
+    const R = S / 2
+    g.clearRect(0, 0, S, S)
+
+    // Soft annular brake-dust patina inside the spoke dish & outer cooling pocket
+    const rad = g.createRadialGradient(cx, cx, R * 0.14, cx, cx, R * 0.98)
+    rad.addColorStop(0, `rgba(18,16,14,${0.26 + wearLevel * 0.16})`)
+    rad.addColorStop(0.32, `rgba(24,21,18,${0.14 + wearLevel * 0.1})`)
+    rad.addColorStop(0.68, `rgba(20,18,15,${0.08 + wearLevel * 0.08})`)
+    rad.addColorStop(0.92, `rgba(16,14,12,${0.22 + wearLevel * 0.14})`)
+    rad.addColorStop(1, 'rgba(16,14,12,0)')
+    g.fillStyle = rad
+    g.fillRect(0, 0, S, S)
+
+    // Subtle radial brake-dust centrifugal streaks from rotor outward
+    for (let i = 0; i < 64; i++) {
+      const a = rnd() * Math.PI * 2
+      const r0 = R * (0.28 + rnd() * 0.25)
+      const r1 = R * (0.72 + rnd() * 0.24)
+      g.strokeStyle = i % 3 === 0 ? `rgba(14,12,10,${0.08 + rnd() * 0.1})` : `rgba(82,72,60,${0.04 + rnd() * 0.06})`
+      g.lineWidth = 1.5 + rnd() * 3.5
+      g.beginPath()
+      g.moveTo(cx + Math.cos(a) * r0, cx + Math.sin(a) * r0)
+      g.lineTo(cx + Math.cos(a + 0.04) * r1, cx + Math.sin(a + 0.04) * r1)
+      g.stroke()
+    }
+
+    // 5 subtle darkened lug-nut socket pockets
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + Math.PI / 2
+      const lx = cx + Math.cos(a) * R * 0.22
+      const ly = cx + Math.sin(a) * R * 0.22
+      const lg = g.createRadialGradient(lx, ly, 2, lx, ly, R * 0.1)
+      lg.addColorStop(0, 'rgba(12,10,9,0.42)')
+      lg.addColorStop(1, 'rgba(12,10,9,0)')
+      g.fillStyle = lg
+      g.beginPath()
+      g.arc(lx, ly, R * 0.1, 0, Math.PI * 2)
+      g.fill()
+    }
+
+    return toTex(c, { aniso: 8 })
+  })
+}
+
+const mudflapCache = new Map<string, { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture }>()
+
+/** Realistic molded polyurethane / vulcanized rubber rally mudflap texture set (pebbled grain, stiffening ribs, printed rally badge & lower gravel/dust wear) */
+export function mudflapTex(accentHex: string, dirtLevel = 0.25) {
+  const dTag = Math.round(THREE.MathUtils.clamp(dirtLevel, 0, 1) * 10)
+  const key = `mudflap:${accentHex}:${dTag}:v1`
+  const cached = mudflapCache.get(key)
+  if (cached) return cached
+  const W = 512,
+    H = 512
+  const cMap = canvas(W, H)
+  const g = cMap.getContext('2d')!
+  const cBump = canvas(W, H)
+  const b = cBump.getContext('2d')!
+  const cRough = canvas(W, H)
+  const r = cRough.getContext('2d')!
+
+  // 1) Base heavy vulcanized matte-black polyurethane rubber
+  g.fillStyle = '#141518'
+  g.fillRect(0, 0, W, H)
+  b.fillStyle = '#808080'
+  b.fillRect(0, 0, W, H)
+  r.fillStyle = '#d4d4d4'
+  r.fillRect(0, 0, W, H)
+
+  // 2) Molded pebble rubber micro-texture (albedo + bump + roughness)
+  for (let i = 0; i < 5200; i++) {
+    const x = rnd() * W
+    const y = rnd() * H
+    const sz = 1.2 + rnd() * 2.6
+    const v = rnd()
+    g.fillStyle = v > 0.5 ? `rgba(38,40,46,${0.18 + rnd() * 0.22})` : `rgba(6,7,9,${0.25 + rnd() * 0.25})`
+    g.fillRect(x, y, sz, sz)
+    const bv = Math.round(92 + v * 72)
+    b.fillStyle = `rgb(${bv},${bv},${bv})`
+    b.fillRect(x, y, sz, sz)
+  }
+
+  // 3) Molded perimeter relief bevel & upper vertical stiffening channels (like real Sparco / Prodrive WRC urethane flaps)
+  g.strokeStyle = 'rgba(42,45,52,0.65)'
+  g.lineWidth = 8
+  g.strokeRect(20, 20, W - 40, H - 40)
+  b.strokeStyle = '#b4b4b4'
+  b.lineWidth = 10
+  b.strokeRect(20, 20, W - 40, H - 40)
+
+  for (let i = 0; i < 5; i++) {
+    const rx = 86 + i * 85
+    const ribG = g.createLinearGradient(rx - 10, 0, rx + 10, 0)
+    ribG.addColorStop(0, 'rgba(6,7,9,0.5)')
+    ribG.addColorStop(0.45, 'rgba(42,45,52,0.45)')
+    ribG.addColorStop(1, 'rgba(6,7,9,0.5)')
+    g.fillStyle = ribG
+    g.fillRect(rx - 8, 56, 16, 175)
+    b.fillStyle = '#a8a8a8'
+    b.fillRect(rx - 6, 56, 12, 175)
+  }
+
+  // 4) Crisp screen-printed motorsport lower graphic (angled accent bar + subtle chevrons + WRC spec typography)
+  g.save()
+  g.fillStyle = accentHex
+  g.beginPath()
+  g.moveTo(46, H - 82)
+  g.lineTo(W - 42, H - 96)
+  g.lineTo(W - 50, H - 66)
+  g.lineTo(38, H - 52)
+  g.closePath()
+  g.fill()
+  r.fillStyle = '#787878'
+  r.beginPath()
+  r.moveTo(46, H - 82)
+  r.lineTo(W - 42, H - 96)
+  r.lineTo(W - 50, H - 66)
+  r.lineTo(38, H - 52)
+  r.closePath()
+  r.fill()
+
+  g.fillStyle = 'rgba(235,238,244,0.84)'
+  g.font = 'italic 900 34px "Arial Black", Impact, Arial, sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('KAIRO // WRC', W * 0.5, H - 122)
+
+  g.fillStyle = accentHex
+  for (let k = 0; k < 3; k++) {
+    const cx0 = 56 + k * 24
+    g.beginPath()
+    g.moveTo(cx0, H - 156)
+    g.lineTo(cx0 + 13, H - 156)
+    g.lineTo(cx0 + 3, H - 134)
+    g.lineTo(cx0 - 10, H - 134)
+    g.closePath()
+    g.fill()
+  }
+  g.restore()
+
+  // 5) Realistic gravel abrasion scuffs & lower road-dust splatter gradient (scales naturally with s.dirt)
+  const dustA = 0.22 + THREE.MathUtils.clamp(dirtLevel, 0, 1) * 0.58
+  const dustGrd = g.createLinearGradient(0, H * 0.42, 0, H)
+  dustGrd.addColorStop(0, 'rgba(96,82,64,0)')
+  dustGrd.addColorStop(0.55, `rgba(92,78,60,${dustA * 0.42})`)
+  dustGrd.addColorStop(1, `rgba(116,98,74,${dustA})`)
+  g.fillStyle = dustGrd
+  g.fillRect(0, H * 0.42, W, H * 0.58)
+
+  const splatN = Math.round(140 + dirtLevel * 280)
+  for (let i = 0; i < splatN; i++) {
+    const sx = rnd() * W
+    const sy = H * (0.35 + Math.pow(rnd(), 0.55) * 0.65)
+    const rad = 1.0 + rnd() * (2.5 + dirtLevel * 3.8)
+    g.fillStyle = i % 3 === 0 ? `rgba(138,118,90,${0.18 + rnd() * 0.35})` : `rgba(54,46,36,${0.22 + rnd() * 0.34})`
+    g.beginPath()
+    g.arc(sx, sy, rad, 0, Math.PI * 2)
+    g.fill()
+    r.fillStyle = '#f2f2f2'
+    r.beginPath()
+    r.arc(sx, sy, rad, 0, Math.PI * 2)
+    r.fill()
+  }
+  for (let i = 0; i < 48; i++) {
+    const sx = 24 + rnd() * (W - 48)
+    const sy = H * (0.55 + rnd() * 0.42)
+    g.strokeStyle = `rgba(62,56,48,${0.2 + rnd() * 0.26})`
+    g.lineWidth = 1 + rnd() * 1.8
+    g.beginPath()
+    g.moveTo(sx, sy)
+    g.lineTo(sx + (rnd() - 0.5) * 14, sy + 10 + rnd() * 24)
+    g.stroke()
+    b.strokeStyle = '#585858'
+    b.lineWidth = 1.4
+    b.beginPath()
+    b.moveTo(sx, sy)
+    b.lineTo(sx + (rnd() - 0.5) * 14, sy + 10 + rnd() * 24)
+    b.stroke()
+  }
+
+  const res = {
+    map: toTex(cMap, { aniso: 16 }),
+    bumpMap: toTex(cBump, { srgb: false, aniso: 8 }),
+    roughnessMap: toTex(cRough, { srgb: false, aniso: 8 }),
+  }
+  mudflapCache.set(key, res)
+  return res
 }
 
 /** Ultra-subtle realistic polycarbonate / rally glass micro-scratches, wiper-arc haze & vertical slider scuffs */

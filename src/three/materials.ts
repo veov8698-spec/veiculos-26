@@ -255,9 +255,10 @@ vec3 bodyDentDelta(vec3 p, vec3 wn, float seed) {
   float sillAO = mix(0.54, 1.0, smoothstep(0.04, 0.48, yy));
   float undercutAO = mix(0.58, 1.0, smoothstep(-0.72, 0.18, wn.y));
   diffuseColor.rgb *= sillAO * undercutAO * (1.0 - 0.44 * archAO);
-  // Chrome foil vinyl boost: preserve mirror-bright metallic reflectance where gChrome > 0
-  float chClean = gChrome * (1.0 - gDirt * 0.9);
-  diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb * 1.18, vec3(0.74)), chClean * 0.65);
+  // Chrome foil vinyl boost: preserve mirror-bright liquid metallic reflectance where gChrome > 0
+  float chClean = gChrome * (1.0 - gDirt * 0.72);
+  vec3 chCol = clamp(diffuseColor.rgb * 1.28 + vec3(0.08), vec3(0.24), vec3(0.97));
+  diffuseColor.rgb = mix(diffuseColor.rgb, chCol, chClean * 0.85);
 
   // bonnet shut-line: painted flush into the panel (no floating geometry)
   gGap = 0.0;
@@ -285,7 +286,7 @@ vec3 bodyDentDelta(vec3 p, vec3 wn, float seed) {
         `#include <roughnessmap_fragment>
 roughnessFactor = clamp(roughnessFactor + (gNz-0.5)*0.09 + gMark*0.1, 0.05, 1.0);
 roughnessFactor = clamp(roughnessFactor + gSun*0.12 + gHaze*0.03, 0.05, 1.0);
-roughnessFactor = mix(roughnessFactor, 0.032, gChrome * (1.0 - gDirt * 0.9));
+roughnessFactor = mix(roughnessFactor, 0.018, gChrome * (1.0 - gDirt * 0.72));
 roughnessFactor = mix(roughnessFactor, 0.62, clamp(gScratch*0.7 + gAbr*0.8 + gChip + gGap, 0.0, 1.0));
 roughnessFactor = mix(roughnessFactor, 0.55, clamp(gDust*1.2, 0.0, 0.7));
 roughnessFactor = mix(roughnessFactor, 0.95, gDirt);
@@ -295,7 +296,7 @@ roughnessFactor = mix(roughnessFactor*(1.0-0.6*uWet), 0.03, gDrop);`,
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
 float baseMetal = clamp(0.16 + gFlake*0.68, 0.0, 0.85);
-metalnessFactor = mix(baseMetal, 0.99, gChrome) * (1.0 - gDirt * 0.88);`,
+metalnessFactor = mix(baseMetal, 1.0, gChrome * (1.0 - gDirt * 0.72)) * (1.0 - gDirt * 0.84);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -330,13 +331,30 @@ metalnessFactor = mix(baseMetal, 0.99, gChrome) * (1.0 - gDirt * 0.88);`,
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
 #ifdef USE_CLEARCOAT
-material.clearcoatRoughness = clamp(mix(material.clearcoatRoughness, 0.005, gChrome * (1.0 - gDirt * 0.9)) + gScr*0.2 + gMark*0.04 + gScratch*0.38 + gAbr*0.32 + gHaze*0.05 + gSun*0.06, 0.0, 1.0);
+material.clearcoatRoughness = clamp(mix(material.clearcoatRoughness, 0.003, gChrome * (1.0 - gDirt * 0.72)) + gScr*0.2 + gMark*0.04 + gScratch*0.38 + gAbr*0.32 + gHaze*0.05 + gSun*0.06, 0.0, 1.0);
 material.clearcoat *= 1.0 - clamp(gDust*0.8 + gDirt + gScratch*0.45 + gAbr*0.8 + gChip + gSun*0.3 + gGap, 0.0, 0.95);
 #endif`,
       )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+  // Subtle crisp mirror-chrome studio horizon glint on clean chrome foil vinyl panels (photorealistic liquid chrome wrap!)
+  float chR = gChrome * (1.0 - gDirt * 0.78);
+  if (chR > 0.02) {
+    vec3 chV = normalize(vViewPosition);
+    vec3 chRef = inverseTransformDirection(reflect(-chV, normal), viewMatrix);
+    float chFr = pow(1.0 - clamp(dot(chV, normal), 0.0, 1.0), 3.0);
+    float band = smoothstep(-0.08, 0.14, chRef.y) * (1.0 - smoothstep(0.18, 0.62, chRef.y));
+    float hi = pow(max(dot(chRef, normalize(vec3(0.45, 0.72, 0.52))), 0.0), 28.0);
+    vec3 chGlint = diffuseColor.rgb * (0.28 * band + 0.55 * hi + 0.18 * chFr);
+    outgoingLight += chGlint * chR;
+  }
+}
+#include <opaque_fragment>`,
+      )
   }
   m.userData.uniforms = uniforms
-  m.customProgramCacheKey = () => 'paint-livery-v8-dents-chrome'
+  m.customProgramCacheKey = () => 'paint-livery-v9-dents-chrome'
   return m
 }
 
@@ -528,8 +546,8 @@ export function makeMaterials(paint: THREE.MeshPhysicalMaterial, opts: { rim: nu
     caliper: phys({ color: opts.caliper, metalness: 0.15, roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.12 }, 'MI_Caliper_Painted'),
     rim:
       finish === 'machined'
-        ? phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.92, roughness: 0.24, roughnessMap: scuffTex([3, 3], 0.85, 'rimm'), bumpMap: scuffTex([4, 4], 0.65, 'rimmb'), bumpScale: 0.14, clearcoat: 0.92, clearcoatRoughness: 0.09, clearcoatRoughnessMap: scuffTex([3, 3], 0.85, 'rimm'), envMapIntensity: 1.4 }, 'MI_Rim_Alloy_Anodised')
-        : phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.48, roughness: 0.34, roughnessMap: scuffTex([3, 3], 0.95, 'rimp'), clearcoat: 0.85, clearcoatRoughness: 0.12, clearcoatRoughnessMap: scuffTex([3, 3], 0.9, 'rimp'), envMapIntensity: 1.15, bumpMap: scuffTex([4, 4], 0.85, 'rimpb'), bumpScale: 0.24 }, 'MI_Rim_Alloy_Painted'),
+        ? phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.91, roughness: 0.27, roughnessMap: scuffTex([4, 4], 1.15, 'rimm'), bumpMap: scuffTex([5, 5], 0.95, 'rimmb'), bumpScale: 0.24, clearcoat: 0.88, clearcoatRoughness: 0.12, clearcoatRoughnessMap: scuffTex([4, 4], 1.15, 'rimm'), envMapIntensity: 1.38 }, 'MI_Rim_Alloy_Anodised')
+        : phys({ color: opts.rim, metalness: opts.rimMetal ?? 0.46, roughness: 0.37, roughnessMap: scuffTex([4, 4], 1.2, 'rimp'), clearcoat: 0.82, clearcoatRoughness: 0.14, clearcoatRoughnessMap: scuffTex([4, 4], 1.15, 'rimp'), envMapIntensity: 1.14, bumpMap: scuffTex([5, 5], 1.1, 'rimpb'), bumpScale: 0.34 }, 'MI_Rim_Alloy_Painted'),
     // dark satin inner barrel so wheel cavity looks solid and finished
     rimBarrel: std({ color: 0x26292e, metalness: 0.88, roughness: 0.42, map: brush, envMapIntensity: 0.85 }, 'MI_Rim_Barrel_Anodised'),
     lug: std({ color: 0xb9bcc2, metalness: 1, roughness: 0.24, envMapIntensity: 1.2 }, 'MI_Lug_Nut_Steel'),

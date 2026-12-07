@@ -39,6 +39,8 @@ export interface LiveryCtx {
   beltY: number
   noseTop: number
   roofY: number
+  y0?: number
+  isDesert?: boolean
   fx?: number
   rx?: number
   Ra?: number
@@ -48,7 +50,6 @@ export interface LiveryCtx {
   rearWordmark?: string
 }
 
-const H = 1.6
 const ZR = 1.25
 
 type WrapKey = 'bull' | 'puma' | 'wolf' | 'crimson' | 'violet' | 'cobalt' | 'toxic' | 'lion' | 'volt' | 'savanna' | 'mirage' | 'hunter' | 'sandrider' | 'falcon'
@@ -192,6 +193,9 @@ function getArtConfig(pattern: number): { key: WrapKey; filter: string; alpha: n
 }
 
 export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
+  const H = Math.max(1.65, c.roofY + 0.16)
+  const sillY = c.y0 ?? 0.2
+  const isDesert = Boolean(c.isDesert)
   const xmin = -c.L / 2 - 0.15
   const range = c.L + 0.3
   const f = c.L / 2
@@ -209,10 +213,20 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     chromeStyle === 'gold'
       ? '#ffd86b'
       : chromeStyle === 'silver'
-        ? '#f0f4fa'
+        ? '#f2f6fc'
         : l.a1 === '#101215'
-          ? '#f0f4fa'
+          ? '#f2f6fc'
           : l.a1
+
+  /** Collapse letter-spaced specs like "T O R O  W R C" -> "TORO" (NEVER single letter "T"!) */
+  const parseHeroWord = (wm?: string, fallback?: string): string => {
+    if (wm) {
+      const cleaned = wm.trim().split(/\s{2,}/)[0].replace(/\s+/g, '')
+      if (cleaned.length >= 2) return cleaned.slice(0, 10).toUpperCase()
+    }
+    const fb = (fallback ?? l.name ?? 'RALLY').trim().split(/\s+/)[0].replace(/[^A-Za-z0-9+]/g, '')
+    return (fb.length >= 2 ? fb : 'RALLY').slice(0, 10).toUpperCase()
+  }
 
   const renderSide = (leftSide: boolean) => {
     const W = 4096,
@@ -225,9 +239,9 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     g.fillStyle = l.base
     g.fillRect(0, 0, W, HP)
 
-    // Matching high-res mirror-chrome foil mask canvas (white = mirror chrome, black = clearcoat paint)
-    const CW = 1024,
-      CH = 512
+    // High-res 2048x1024 mirror-chrome foil mask canvas (crisp razor edge between paint and liquid chrome!)
+    const CW = 2048,
+      CH = 1024
     const cCanvas = hasChrome ? canvas(CW, CH) : null
     const cg = cCanvas ? cCanvas.getContext('2d')! : null
     const cScaleX = CW / W
@@ -253,15 +267,24 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       }
     }
 
-    const txt = (s: string, x: number, y: number, size: number, col: string, ital = true, stroke?: string) => {
+    const txt = (s: string, x: number, y: number, size: number, col: string, ital = true, stroke?: string, maxW?: number) => {
       g.save()
       g.translate(px(x), py(y))
       if (leftSide) g.scale(-1, 1)
-      g.font = `${ital ? 'italic ' : ''}900 ${size * ppm}px "Arial Black", Impact, Arial, sans-serif`
+      let fPx = size * ppm
+      g.font = `${ital ? 'italic ' : ''}900 ${fPx}px "Arial Black", Impact, Arial, sans-serif`
+      if (maxW) {
+        const mw = g.measureText(s).width
+        if (mw > maxW * ppm) {
+          fPx *= (maxW * ppm) / mw
+          g.font = `${ital ? 'italic ' : ''}900 ${fPx}px "Arial Black", Impact, Arial, sans-serif`
+        }
+      }
       g.textAlign = 'center'
       g.textBaseline = 'middle'
       if (stroke) {
-        g.lineWidth = size * ppm * 0.12
+        g.lineWidth = fPx * 0.13
+        g.lineJoin = 'round'
         g.strokeStyle = stroke
         g.strokeText(s, 0, 0)
       }
@@ -270,27 +293,25 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       g.restore()
     }
 
-    // 1) Composite Nano Banana Pro AI Wrap Artwork across the car flank!
+    // 1) Composite Nano Banana Pro AI Wrap Artwork across the full car flank height (adapts to tall Dakar trucks!)
     if (artImg) {
       g.save()
       g.globalAlpha = artCfg.alpha
       g.filter = artCfg.filter
       const sw = artCfg.cropHalf ? artImg.width / 2 : artImg.width
       const sh = artCfg.cropHalf ? artImg.height / 2 : artImg.height
-      // Map across car body height (y = 0.08m to 1.38m) and full car length (r to f)
       const dstX = px(r - 0.05)
       const dstW = px(f + 0.05) - dstX
-      const dstY = py(1.42)
-      const dstH = py(0.04) - dstY
+      const dstY = py(Math.max(1.42, b + 0.24))
+      const dstH = py(Math.max(0.04, sillY - 0.1)) - dstY
       g.drawImage(artImg, 0, 0, sw, sh, dstX, dstY, dstW, dstH)
       g.restore()
     } else {
-      // Fallback geometric base if rendered before preload finishes
-      poly([[r, 0], [f, 0], [f, 0.28], [r, 0.28]], l.dark)
-      poly([[r, 0.28], [r + 2.2, 0.28], [r + 3.1, b + 0.3], [r, b + 0.3]], l.a1)
+      poly([[r, 0], [f, 0], [f, sillY + 0.15], [r, sillY + 0.15]], l.dark)
+      poly([[r, sillY + 0.15], [r + 2.2, sillY + 0.15], [r + 3.1, b + 0.3], [r, b + 0.3]], l.a1)
     }
 
-    // 2) AAA Factory WRC Contoured Livery Graphics (Curved S-Swooshes, Directional Gradients, Micro-Halftone Fades & Keylines — ZERO crude flat polygons!)
+    // 2) AAA Factory WRC Contoured Livery Graphics (Curved S-Swooshes, Partial Mirror-Chrome Regions & Speed Hashes!)
     const fx = c.fx ?? f - 0.82
     const rx = c.rx ?? r + 0.72
     const Ra = c.Ra ?? 0.41
@@ -299,15 +320,19 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     const tTop = c.tailTop ?? b
     const styleIdx = l.pattern % 4
     const bigLetters = Boolean(c.rearWordmark) || l.pattern % 2 === 0
-    const heroWord = (c.rearWordmark ? c.rearWordmark.replace(/\s+/g, ' ').trim().split(' ')[0] : l.sponsors[0].split(' ')[0]).slice(0, 8)
-    const doorMinX = rx + Ra + 0.14
-    const doorMaxX = fx - Ra - 0.14
-    const doorSpan = Math.max(0.62, doorMaxX - doorMinX)
+    const heroWord = parseHeroWord(c.rearWordmark, l.sponsors[0])
+    const doorMinX = rx + Ra + (isDesert ? 0.07 : 0.1)
+    const doorMaxX = fx - Ra - (isDesert ? 0.07 : 0.1)
+    const doorSpan = Math.max(0.7, doorMaxX - doorMinX)
     const doorMidX = (doorMinX + doorMaxX) * 0.5
+    const bodySpanY = Math.max(0.45, b - sillY)
+    const flankLowY = sillY + bodySpanY * 0.22
+    const flankMidY = sillY + bodySpanY * 0.48
+    const flankHighY = sillY + bodySpanY * 0.78
 
-    /** Draws a curved aerodynamic ribbon/wedge with directional gradient & optional crisp motorsport chrome double-keyline! */
+    /** Draws a curved aerodynamic ribbon/wedge with directional gradient & optional crisp motorsport chrome foil region! */
     const drawSwoosh = (
-      topCurve: [number, number, number, number, number, number, number, number], // x0,y0, cx1,cy1, cx2,cy2, x1,y1
+      topCurve: [number, number, number, number, number, number, number, number],
       botCurve: [number, number, number, number, number, number, number, number],
       colStart: string,
       colEnd: string,
@@ -332,7 +357,7 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
         cg.save()
         const cGrd = cg.createLinearGradient(px(topCurve[0]), py(topCurve[1]), px(topCurve[6]), py(topCurve[7]))
         cGrd.addColorStop(0, '#000000')
-        cGrd.addColorStop(0.28, '#ffffff')
+        cGrd.addColorStop(0.2, '#ffffff')
         cGrd.addColorStop(1, '#ffffff')
         cg.fillStyle = cGrd
         cg.beginPath()
@@ -346,14 +371,14 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       }
       if (keylineCol) {
         g.strokeStyle = hasChrome ? chromeCol : keylineCol
-        g.lineWidth = (hasChrome ? 0.012 : 0.0085) * ppm
+        g.lineWidth = (hasChrome ? 0.013 : 0.0085) * ppm
         g.beginPath()
         g.moveTo(px(topCurve[0]), py(topCurve[1]))
         g.bezierCurveTo(px(topCurve[2]), py(topCurve[3]), px(topCurve[4]), py(topCurve[5]), px(topCurve[6]), py(topCurve[7]))
         g.stroke()
         if (cg) {
           cg.strokeStyle = '#ffffff'
-          cg.lineWidth = 0.014 * ppm
+          cg.lineWidth = 0.016 * ppm
           cg.beginPath()
           cg.moveTo(px(topCurve[0]), py(topCurve[1]))
           cg.bezierCurveTo(px(topCurve[2]), py(topCurve[3]), px(topCurve[4]), py(topCurve[5]), px(topCurve[6]), py(topCurve[7]))
@@ -368,10 +393,10 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       g.save()
       for (let i = 0; i < count; i++) {
         const t = i / Math.max(1, count - 1)
-        const wStrip = (0.044 - t * 0.022)
+        const wStrip = 0.048 - t * 0.022
         const x0h = xStart + i * dxStep
         const y0h = yStart + i * dyStep
-        g.globalAlpha = 0.88 - t * 0.45
+        g.globalAlpha = 0.9 - t * 0.4
         poly(
           [
             [x0h, y0h],
@@ -388,153 +413,234 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
 
     /** Soft satin-carbon rocker sill gradient anchoring the lower body visually */
     {
-      const sillG = g.createLinearGradient(0, py(0.32), 0, py(0.06))
+      const ySillTop = sillY + 0.16
+      const sillG = g.createLinearGradient(0, py(ySillTop), 0, py(Math.max(0.02, sillY - 0.08)))
       sillG.addColorStop(0, 'rgba(6,8,12,0.0)')
-      sillG.addColorStop(0.55, 'rgba(6,8,12,0.72)')
+      sillG.addColorStop(0.58, 'rgba(6,8,12,0.72)')
       sillG.addColorStop(1, 'rgba(4,5,8,0.96)')
       g.fillStyle = sillG
-      g.fillRect(px(r - 0.05), py(0.32), px(f + 0.05) - px(r - 0.05), py(0.0) - py(0.32))
+      g.fillRect(px(r - 0.05), py(ySillTop), px(f + 0.05) - px(r - 0.05), py(0.0) - py(ySillTop))
     }
 
-    // 2a) Refined Body-Contouring S-Swoosh Flank Accents (4 distinct factory WRC styles + mirror-chrome foil panels!)
+    // 2a) Refined Body-Contouring S-Swoosh Flank Accents + Realistic Partial Chrome Foil Panels!
     if (styleIdx === 0) {
       drawSwoosh(
-        [f - 0.25, 0.34, fx - 0.2, 0.32, doorMidX, 0.56, r - 0.02, tTop + 0.02],
-        [f - 0.25, 0.24, fx - 0.25, 0.2, doorMidX - 0.05, 0.42, r - 0.02, 0.62],
+        [f - 0.22, flankLowY + 0.08, fx - 0.2, flankLowY + 0.06, doorMidX, flankMidY + 0.12, r - 0.02, tTop + 0.02],
+        [f - 0.22, flankLowY - 0.03, fx - 0.25, flankLowY - 0.05, doorMidX - 0.05, flankMidY - 0.04, r - 0.02, flankMidY + 0.12],
         'rgba(8,10,16,0.08)',
         'rgba(8,10,16,0.72)',
         l.a2,
         0.9,
       )
       drawSwoosh(
-        [fx - Ra + 0.12, 0.28, doorMidX + 0.25, 0.36, rx + 0.4, b - 0.16, xd + 0.22, c.roofY],
-        [fx - Ra + 0.12, 0.22, doorMidX + 0.2, 0.28, rx + 0.32, b - 0.28, xd - 0.06, tTop - 0.04],
+        [fx - Ra + 0.1, flankLowY + 0.02, doorMidX + 0.25, flankLowY + 0.12, rx + 0.38, flankHighY + 0.04, xd + 0.22, c.roofY],
+        [fx - Ra + 0.1, flankLowY - 0.05, doorMidX + 0.2, flankLowY + 0.02, rx + 0.3, flankHighY - 0.12, xd - 0.06, tTop - 0.06],
         hasChrome ? chromeCol : l.a1,
         hasChrome ? chromeCol : l.dark,
         '#ffffff',
-        0.88,
+        0.9,
         hasChrome,
       )
-      drawSpeedHashes(rx + 0.52, b - 0.18, -0.078, 0.028, 0.24, -0.14, 6, l.a2)
+      drawSpeedHashes(rx + 0.5, flankHighY - 0.02, -0.078, 0.028, 0.24, -0.14, 6, l.a2)
     } else if (styleIdx === 1) {
       drawSwoosh(
-        [f - 0.1, 0.24, fx - 0.3, 0.28, doorMidX + 0.1, 0.48, r - 0.04, tTop - 0.02],
-        [f - 0.1, 0.15, fx - 0.3, 0.18, doorMidX - 0.1, 0.24, r - 0.04, 0.48],
+        [f - 0.1, flankLowY - 0.02, fx - 0.3, flankLowY + 0.02, doorMidX + 0.1, flankMidY + 0.04, r - 0.04, tTop - 0.02],
+        [f - 0.1, flankLowY - 0.1, fx - 0.3, flankLowY - 0.08, doorMidX - 0.1, flankLowY, r - 0.04, flankMidY],
         'rgba(10,12,16,0.0)',
         'rgba(10,12,16,0.78)',
         '#ffffff',
         0.88,
       )
       drawSwoosh(
-        [doorMinX - 0.1, 0.24, doorMidX, 0.38, rx + 0.55, b - 0.12, xd + 0.12, c.roofY],
-        [doorMinX - 0.1, 0.18, doorMidX - 0.08, 0.26, rx + 0.42, b - 0.22, r - 0.04, 0.68],
+        [doorMinX - 0.1, flankLowY - 0.02, doorMidX, flankMidY - 0.04, rx + 0.52, flankHighY + 0.05, xd + 0.12, c.roofY],
+        [doorMinX - 0.1, flankLowY - 0.09, doorMidX - 0.08, flankLowY + 0.02, rx + 0.4, flankHighY - 0.09, r - 0.04, flankMidY + 0.18],
         hasChrome ? chromeCol : l.a1,
         hasChrome ? chromeCol : l.a1,
         '#ffffff',
-        0.86,
+        0.88,
         hasChrome,
       )
-      drawSpeedHashes(rx + 0.34, b - 0.14, -0.072, 0.022, 0.22, -0.12, 7, '#ffffff')
+      drawSpeedHashes(rx + 0.34, flankHighY + 0.02, -0.072, 0.022, 0.22, -0.12, 7, '#ffffff')
     } else if (styleIdx === 2) {
       drawSwoosh(
-        [fx + 0.15, 0.54, xa, b - 0.04, rx + 0.5, b - 0.02, r - 0.04, tTop + 0.02],
-        [fx + 0.15, 0.49, xa - 0.05, b - 0.11, rx + 0.42, b - 0.14, r - 0.04, tTop - 0.12],
+        [fx + 0.12, flankMidY + 0.08, xa, b - 0.04, rx + 0.5, b - 0.02, r - 0.04, tTop + 0.02],
+        [fx + 0.12, flankMidY + 0.01, xa - 0.05, b - 0.13, rx + 0.42, b - 0.16, r - 0.04, tTop - 0.14],
         'rgba(255,255,255,0.0)',
         hasChrome ? chromeCol : '#f4f6fa',
         l.a1,
-        0.86,
+        0.88,
         hasChrome,
       )
       drawSwoosh(
-        [fx - Ra + 0.08, 0.22, doorMidX + 0.12, 0.26, rx + 0.35, 0.46, r - 0.04, 0.68],
-        [fx - Ra + 0.08, 0.17, doorMidX + 0.08, 0.2, rx + 0.28, 0.34, r - 0.04, 0.44],
+        [fx - Ra + 0.08, flankLowY - 0.03, doorMidX + 0.12, flankLowY + 0.02, rx + 0.35, flankMidY, r - 0.04, flankHighY - 0.06],
+        [fx - Ra + 0.08, flankLowY - 0.09, doorMidX + 0.08, flankLowY - 0.05, rx + 0.28, flankLowY + 0.1, r - 0.04, flankMidY - 0.04],
         l.a1,
         l.a2,
         '#ffffff',
-        0.85,
+        0.86,
       )
-      drawSpeedHashes(doorMaxX - 0.06, 0.22, -0.08, 0.012, 0.12, 0.06, 6, l.a1)
+      drawSpeedHashes(doorMaxX - 0.06, flankLowY - 0.02, -0.08, 0.012, 0.12, 0.06, 6, l.a1)
     } else {
       drawSwoosh(
-        [f - 0.2, 0.3, fx - 0.1, 0.34, doorMidX, 0.52, xd + 0.18, c.roofY],
-        [f - 0.2, 0.22, fx - 0.12, 0.24, doorMidX - 0.08, 0.38, r - 0.04, 0.66],
+        [f - 0.18, flankLowY + 0.04, fx - 0.1, flankLowY + 0.08, doorMidX, flankMidY + 0.08, xd + 0.18, c.roofY],
+        [f - 0.18, flankLowY - 0.05, fx - 0.12, flankLowY - 0.02, doorMidX - 0.08, flankMidY - 0.06, r - 0.04, flankHighY - 0.08],
         'rgba(8,10,14,0.0)',
         hasChrome ? chromeCol : l.a1,
         l.a2,
-        0.82,
+        0.86,
         hasChrome,
       )
-      drawSpeedHashes(rx + 0.44, b - 0.2, -0.075, 0.018, 0.18, -0.1, 6, '#ffffff')
+      drawSpeedHashes(rx + 0.44, flankHighY - 0.04, -0.075, 0.018, 0.18, -0.1, 6, '#ffffff')
+    }
+
+    // 2a-bis) Dedicated Premium Partial Chrome Shoulder Blade & Rear-Quarter Aero Accent on Chrome-Enabled Vehicles!
+    if (hasChrome) {
+      // Sculpted liquid-chrome beltline highlight blade catching specular studio horizon along upper fender crest
+      drawSwoosh(
+        [fx + 0.24, b - 0.06, fx - 0.18, b - 0.02, doorMidX, b - 0.03, rx - 0.28, tTop - 0.02],
+        [fx + 0.16, b - 0.11, fx - 0.22, b - 0.085, doorMidX, b - 0.085, rx - 0.36, tTop - 0.11],
+        chromeCol,
+        chromeCol,
+        '#ffffff',
+        0.94,
+        true,
+      )
+      // Twin crisp liquid-chrome rear haunch speed chevrons
+      drawSpeedHashes(r + 0.44, flankHighY - 0.08, -0.065, 0.018, 0.17, -0.09, 4, chromeCol)
     }
 
     // 2b) Razor-sharp twin rocker accent pinstripes (mirror-chrome foil on chrome liveries!)
-    poly([[r, 0.175], [f, 0.155], [f, 0.176], [r, 0.198]], hasChrome ? chromeCol : l.a1, hasChrome)
-    poly([[r, 0.204], [f, 0.182], [f, 0.19], [r, 0.214]], '#ffffff', hasChrome)
+    const pinY = sillY + 0.045
+    poly([[r, pinY + 0.01], [f, pinY - 0.01], [f, pinY + 0.014], [r, pinY + 0.034]], hasChrome ? chromeCol : l.a1, hasChrome)
+    poly([[r, pinY + 0.04], [f, pinY + 0.02], [f, pinY + 0.028], [r, pinY + 0.05]], '#ffffff', hasChrome)
 
-    // Subtle angled front & rear lower bumper corner motorsport flashes (blended cleanly via gradient)
+    // Subtle angled front & rear lower bumper corner motorsport flashes
     drawSwoosh(
-      [f - 0.44, 0.36, f - 0.26, 0.35, f - 0.1, 0.34, f + 0.05, 0.33],
-      [f - 0.5, 0.14, f - 0.28, 0.14, f - 0.1, 0.14, f + 0.05, 0.14],
+      [f - 0.42, flankLowY + 0.08, f - 0.24, flankLowY + 0.07, f - 0.08, flankLowY + 0.06, f + 0.05, flankLowY + 0.05],
+      [f - 0.48, sillY + 0.02, f - 0.26, sillY + 0.02, f - 0.08, sillY + 0.02, f + 0.05, sillY + 0.02],
       'rgba(0,0,0,0.0)',
-      l.a1,
+      hasChrome ? chromeCol : l.a1,
       '#ffffff',
-      0.84,
+      0.86,
+      hasChrome,
     )
     drawSwoosh(
-      [r - 0.05, 0.42, r + 0.12, 0.4, r + 0.26, 0.36, r + 0.42, 0.28],
-      [r - 0.05, 0.16, r + 0.12, 0.16, r + 0.26, 0.16, r + 0.46, 0.16],
-      l.a1,
+      [r - 0.05, flankMidY - 0.04, r + 0.12, flankMidY - 0.06, r + 0.26, flankLowY + 0.08, r + 0.42, flankLowY],
+      [r - 0.05, sillY + 0.04, r + 0.12, sillY + 0.04, r + 0.26, sillY + 0.04, r + 0.46, sillY + 0.04],
+      hasChrome ? chromeCol : l.a1,
       'rgba(0,0,0,0.0)',
       '#ffffff',
-      0.84,
+      0.86,
+      hasChrome,
     )
 
-    // 3) Hero SVG animal silhouette (positioned cleanly on rear quarter/door where it never clashes with text!)
+    // 3) Hero SVG animal silhouette (positioned cleanly on rear quarter/shoulder where it NEVER clashes with side typography!)
     if (!artCfg.skipExtraSil || !artImg) {
-      const silX = bigLetters ? rx + 0.04 : r + c.L * 0.31
-      const silY = Math.min(0.68, b * 0.7)
-      drawSilhouette(g, l.silhouette, px(silX), py(silY), (bigLetters ? 0.5 : 0.68) * ppm, silCol, silOutline, false, -0.04, 0.92)
+      const silX = bigLetters ? Math.max(r + 0.34, rx - 0.02) : r + c.L * 0.31
+      const silY = Math.min(b - 0.16, flankHighY - 0.02)
+      drawSilhouette(g, l.silhouette, px(silX), py(silY), (bigLetters ? 0.42 : 0.64) * ppm, silCol, silOutline, false, -0.04, 0.9)
     }
 
-    // 4) Auto-Fitted Oversized Motorsport Door Typography (strictly bounded inside [doorMinX, doorMaxX] so ZERO letters ever get clipped!)
+    // 4) Radical Ford Raptor T1+ Style Sweeping Motorsport Typography (100% full wordmark, auto-fitted inside safe flank zone — ZERO letter clipping!)
     if (bigLetters) {
+      const textCenterX = doorMidX
+      const textCenterY = isDesert ? sillY + bodySpanY * 0.5 : sillY + bodySpanY * 0.42
+      const safeMaxW = doorSpan * 0.9 * ppm
+      const safeMaxH = bodySpanY * (isDesert ? 0.34 : 0.37) * ppm
+
       g.save()
-      g.translate(px(doorMidX), py(0.39))
+      g.translate(px(textCenterX), py(textCenterY))
       if (leftSide) g.scale(-1, 1)
-      g.rotate(-0.075)
-      let fontH = 0.195 * ppm
-      g.font = `italic 900 ${fontH}px "Arial Black", Impact, Arial, sans-serif`
-      const maxTextW = doorSpan * 0.9 * ppm
-      const measured = g.measureText(heroWord).width
-      if (measured > maxTextW) {
-        fontH *= maxTextW / measured
-        g.font = `italic 900 ${fontH}px "Arial Black", Impact, Arial, sans-serif`
+      // Dynamic forward-swept motorsport tilt (matches Raptor T1+ radical kinetic energy!)
+      const slantRad = isDesert ? -0.105 : -0.082
+      g.rotate(slantRad)
+
+      let fontH = Math.min(safeMaxH, (isDesert ? 0.265 : 0.225) * ppm)
+      const setHeroFont = (hPx: number) => `italic 900 ${hPx}px "Arial Black", Impact, "Segoe UI Black", sans-serif`
+      g.font = setHeroFont(fontH)
+      const measured0 = g.measureText(heroWord).width
+      if (measured0 > safeMaxW) {
+        fontH *= safeMaxW / measured0
+        g.font = setHeroFont(fontH)
       }
+      const textW = g.measureText(heroWord).width
+
+      // 4a) Radical Ford Raptor-style angled striped speed-bar backdrop tightly behind the wordmark!
+      const barPadX = fontH * 0.28
+      const barW = Math.min(safeMaxW * 1.04, textW + barPadX * 2)
+      const barH = fontH * 0.78
+      const stripeCount = 5
+      for (let si = 0; si < stripeCount; si++) {
+        const sy = -barH * 0.5 + (si / stripeCount) * barH
+        const sh = (barH / stripeCount) * 0.54
+        const skewX = fontH * 0.22
+        const shift = (si - 2) * fontH * 0.06
+        g.fillStyle = si % 2 === 0 ? (l.a1 === '#101215' ? l.a2 : l.a1) : l.a2 === '#141820' ? '#e11d2e' : l.a2
+        g.globalAlpha = 0.78
+        g.beginPath()
+        g.moveTo(-barW * 0.52 + shift + skewX, sy)
+        g.lineTo(barW * 0.52 + shift + skewX, sy)
+        g.lineTo(barW * 0.52 + shift - skewX * 0.3, sy + sh)
+        g.lineTo(-barW * 0.52 + shift - skewX * 0.3, sy + sh)
+        g.closePath()
+        g.fill()
+      }
+      g.globalAlpha = 1
+
       g.textAlign = 'center'
       g.textBaseline = 'middle'
-      // Subtle dark motorsport drop-shadow + crisp keyline + metallic white/accent fill!
-      g.lineWidth = fontH * 0.14
-      g.strokeStyle = 'rgba(5,7,10,0.92)'
+      g.lineJoin = 'round'
+
+      // 4b) Hard 3D extruded dark motorsport drop shadow
+      g.fillStyle = 'rgba(4,6,10,0.92)'
+      g.fillText(heroWord, fontH * 0.055, fontH * 0.075)
+
+      // 4c) Thick razor dark contour outline + crisp inner accent keyline
+      g.lineWidth = fontH * 0.18
+      g.strokeStyle = '#06080c'
       g.strokeText(heroWord, 0, 0)
-      const txtG = g.createLinearGradient(0, -fontH * 0.55, 0, fontH * 0.55)
-      if (styleIdx === 1 || lightBase) {
+      g.lineWidth = fontH * 0.065
+      g.strokeStyle = hasChrome ? chromeCol : '#ffffff'
+      g.strokeText(heroWord, 0, 0)
+
+      // 4d) Bold metallic racing gradient fill (or bright liquid mirror-chrome when hasChrome!)
+      const txtG = g.createLinearGradient(0, -fontH * 0.52, 0, fontH * 0.52)
+      if (hasChrome) {
         txtG.addColorStop(0, '#ffffff')
-        txtG.addColorStop(0.55, '#e8edf5')
-        txtG.addColorStop(1, '#bfc8d6')
+        txtG.addColorStop(0.42, chromeCol)
+        txtG.addColorStop(0.54, '#ffffff')
+        txtG.addColorStop(1, chromeCol)
+      } else if (styleIdx === 1 || lightBase) {
+        txtG.addColorStop(0, '#ffffff')
+        txtG.addColorStop(0.52, '#edf2f8')
+        txtG.addColorStop(1, '#c2ccd8')
       } else {
         txtG.addColorStop(0, '#ffffff')
-        txtG.addColorStop(0.45, l.a1 === '#101215' ? '#f5f7fb' : l.a1)
+        txtG.addColorStop(0.48, '#f5f8fc')
+        txtG.addColorStop(0.54, l.a1 === '#101215' ? '#f2f5fa' : l.a1)
         txtG.addColorStop(1, l.a2 === '#141820' ? '#e11d2e' : l.a2)
       }
-      g.fillStyle = hasChrome ? chromeCol : txtG
+      g.fillStyle = txtG
       g.fillText(heroWord, 0, 0)
+
+      // 4e) Crisp sub-tagline racing micro-badge cleanly nestled right beneath the wordmark (like "RAPTOR" under "FORD"!)
+      const subTag = isDesert ? 'DAKAR T1+ RAID' : l.pattern === 4 ? 'GROUP A 4WD' : 'FACTORY WRC SPEC'
+      const subH = Math.max(fontH * 0.2, 0.036 * ppm)
+      g.font = `italic 900 ${subH}px "Arial Black", Impact, sans-serif`
+      g.lineWidth = subH * 0.24
+      g.strokeStyle = '#05070a'
+      g.strokeText(subTag, fontH * 0.14, fontH * 0.62)
+      g.fillStyle = l.a1 === '#101215' ? '#ffffff' : l.a1
+      g.fillText(subTag, fontH * 0.14, fontH * 0.62)
       g.restore()
+
+      // Paint full crisp hero wordmark into mirror-chrome mask on chrome-enabled liveries!
       if (cg) {
         cg.save()
-        cg.translate(px(doorMidX), py(0.39))
+        cg.translate(px(textCenterX), py(textCenterY))
         if (leftSide) cg.scale(-1, 1)
-        cg.rotate(-0.075)
-        cg.font = `italic 900 ${fontH}px "Arial Black", Impact, Arial, sans-serif`
+        cg.rotate(slantRad)
+        cg.font = setHeroFont(fontH)
         cg.textAlign = 'center'
         cg.textBaseline = 'middle'
         cg.fillStyle = '#ffffff'
@@ -542,10 +648,10 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
         cg.restore()
       }
 
-      // Compact WRC front-fender competition number cleanly ahead of the mirror/A-pillar
+      // Compact WRC front-fender competition number cleanly positioned on upper shoulder
       const nx = Math.min(doorMaxX + 0.04, xa - 0.04)
       const ny = b - 0.15
-      txt(`#${l.number}`, nx, ny, 0.086, '#ffffff', true, '#06080c')
+      txt(`#${l.number}`, nx, ny, 0.082, '#ffffff', true, '#06080c', 0.36)
     } else {
       const nx = Math.min(doorMaxX - 0.16, doorMidX + 0.14)
       const ny = b - 0.26
@@ -566,11 +672,11 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       txt(l.number, nx - 0.01, ny - 0.028, l.number.length > 2 ? 0.135 : 0.17, '#0a0b0e', false)
     }
 
-    // 5) Crisp High-Contrast Bumper & Haunch Motorsport Sponsor Decals
-    txt(l.sponsors[2] ?? 'KAIRO', f - 0.22, 0.24, 0.062, '#ffffff', true, '#06080c')
-    txt(l.sponsors[1], r + 0.56, b - 0.06, 0.072, '#ffffff', true, '#06080c')
-    txt(l.sponsors[0], r + 0.22, 0.26, 0.054, '#ffffff', true, '#06080c')
-    txt(l.name, doorMidX, 0.11, 0.046, '#ffffff', true, '#06080c')
+    // 5) Crisp High-Contrast Bumper & Haunch Motorsport Sponsor Decals (safely scaled to body height & bounded!)
+    txt(l.sponsors[2] ?? 'KAIRO', f - 0.26, sillY + bodySpanY * 0.28, 0.054, '#ffffff', true, '#06080c', 0.34)
+    txt(l.sponsors[1], r + 0.56, b - 0.11, 0.064, '#ffffff', true, '#06080c', 0.54)
+    txt(l.sponsors[0], r + 0.28, sillY + bodySpanY * 0.28, 0.05, '#ffffff', true, '#06080c', 0.38)
+    txt(l.name, doorMidX, sillY + 0.085, 0.044, '#ffffff', true, '#06080c', doorSpan * 0.72)
 
     return { color: side, chrome: cCanvas }
   }
@@ -589,12 +695,11 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
   t.fillStyle = l.base
   t.fillRect(0, 0, TW, TH)
 
-  const topChromeCanvas = hasChrome ? canvas(1024, 512) : null
+  const topChromeCanvas = hasChrome ? canvas(2048, 1024) : null
   const tc = topChromeCanvas ? topChromeCanvas.getContext('2d')! : null
   if (tc) {
     tc.fillStyle = '#000000'
-    tc.fillRect(0, 0, 1024, 512)
-    tc.scale(0.5, 0.5)
+    tc.fillRect(0, 0, 2048, 1024)
   }
 
   if (artImg) {
@@ -621,7 +726,7 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       tc.fill()
     }
   }
-  // Matte carbon/black anti-glare hood center wedge + chrome pin-stripes & hood speed-hashes!
+  // Matte carbon/black anti-glare hood center wedge + premium chrome power-dome blades & hood speed-hashes!
   {
     const gx0 = tx(f - 1.28),
       gx1 = tx(f - 0.18)
@@ -630,10 +735,10 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
     grd.addColorStop(0.18, 'rgba(8,9,12,0.68)')
     grd.addColorStop(1, 'rgba(8,9,12,0.84)')
     tpoly([[f - 1.28, -0.64], [f - 0.18, -0.48], [f - 0.18, 0.48], [f - 1.28, 0.64]], grd as unknown as string)
-    t.lineWidth = (hasChrome ? 0.018 : 0.014) * tpm
+    t.lineWidth = (hasChrome ? 0.024 : 0.014) * tpm
     for (const [col, k] of [[hasChrome ? chromeCol : '#ffffff', 1.04], [l.a1, 0.96], [l.a2, 0.8]] as [string, number][]) {
       t.strokeStyle = col
-      t.globalAlpha = 0.92
+      t.globalAlpha = 0.94
       for (const sg of [-1, 1]) {
         t.beginPath()
         t.moveTo(tx(f - 1.28), tz(sg * 0.64 * k))
@@ -641,7 +746,7 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
         t.stroke()
         if (tc && k > 0.9) {
           tc.strokeStyle = '#ffffff'
-          tc.lineWidth = 0.02 * tpm
+          tc.lineWidth = 0.03 * tpm
           tc.beginPath()
           tc.moveTo(tx(f - 1.28), tz(sg * 0.64 * k))
           tc.lineTo(tx(f - 0.18), tz(sg * 0.48 * k))
@@ -649,6 +754,31 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
         }
       }
       t.globalAlpha = 1
+    }
+    // Sculpted liquid-chrome hood power-dome contour blades + roof-edge chrome rails on chrome-enabled cars!
+    if (hasChrome) {
+      for (const sg of [-1, 1]) {
+        tpoly(
+          [
+            [f - 1.22, sg * 0.56],
+            [f - 0.22, sg * 0.41],
+            [f - 0.22, sg * 0.49],
+            [f - 1.22, sg * 0.65],
+          ],
+          chromeCol,
+          true,
+        )
+        tpoly(
+          [
+            [-1.08, sg * 0.44],
+            [0.14, sg * 0.44],
+            [0.14, sg * 0.51],
+            [-1.08, sg * 0.51],
+          ],
+          chromeCol,
+          true,
+        )
+      }
     }
     // Diagonal hood crease speed-hashes flanking the center anti-glare wedge (mirror-chrome on chrome specs!)
     for (const sg of [-1, 1]) {
