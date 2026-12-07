@@ -846,16 +846,20 @@ export function buildInterior(M: Mats, c: Cabin, opts: { harnessRed: boolean; se
   root.add(hb)
 
 
-  // ------- seats + harness
+  // ------- seats + harness (height-clamped strictly inside cabin roof & tapered greenhouse width — ZERO roof/window clipping!)
   const seatX = x0 - 0.92
-  const seatY = flo + 0.17
+  const availSeatH = Math.max(0.68, c.roofY - flo - 0.15)
+  const seatScaleY = Math.min(1.0, availSeatH / 0.96)
+  const seatY = Math.max(flo + 0.04, Math.min(flo + 0.15, c.roofY - 0.13 - 0.89 * seatScaleY))
+  const harnessBarY = Math.min(c.roofY - 0.35, seatY + 0.56 * seatScaleY)
   const seatZ = [dz, -dz]
   seatZ.forEach((z, i) => {
     const s = bucketSeat(M, accent)
     s.position.set(seatX, seatY, z)
+    s.scale.set(1, seatScaleY, Math.min(1, seatScaleY + 0.06))
     s.name = i === 0 ? 'Seat_Driver' : 'Seat_CoDriver'
     root.add(s)
-    root.add(hangingHarness(M, seatX, seatY, z, seatX - 0.44, c.roofY - 0.35, opts.harnessRed))
+    root.add(hangingHarness(M, seatX, seatY, z, seatX - 0.34, harnessBarY, opts.harnessRed, seatScaleY))
   })
 
   // ------- fire extinguisher: hung on a proper wall bracket on the passenger door card (gauge faces the cabin, mirror-lacquer body)
@@ -1010,8 +1014,12 @@ export function buildCage(M: Mats, c: Cabin): THREE.Group {
   tube([[roofF, roofFrontY, -Wr], [roofF, roofFrontY, Wr]], 0.1)
   tube([[xh, c.beltY + 0.1, -Ws], [xh, roof, Wr]], 0.05)
   tube([[xh, c.beltY + 0.1, Ws], [xh, roof, -Wr]], 0.05)
-  // harness bar
-  tube([[xh + 0.02, c.roofY - 0.35, -Ws], [xh + 0.02, c.roofY - 0.35, Ws]], 0.1)
+  // harness bar (strictly synced below roof & seat harness slots!)
+  const availH = Math.max(0.68, c.roofY - c.floorY - 0.15)
+  const scY = Math.min(1.0, availH / 0.96)
+  const sY = Math.max(c.floorY + 0.04, Math.min(c.floorY + 0.15, c.roofY - 0.13 - 0.89 * scY))
+  const hBarY = Math.min(c.roofY - 0.35, sY + 0.56 * scY)
+  tube([[xh + 0.02, hBarY, -Ws], [xh + 0.02, hBarY, Ws]], 0.1)
   // dash hoop
   tube([[aBaseX - 0.02, c.beltY - 0.02, -Ws + 0.02], [aBaseX - 0.02, c.beltY - 0.02, Ws - 0.02]], 0.1)
   // Rear X-brace between rear stays + anodized rear strut-tower bar (visible through clear rear glass!)

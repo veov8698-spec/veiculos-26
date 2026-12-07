@@ -541,117 +541,232 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       drawSilhouette(g, l.silhouette, px(silX), py(silY), (bigLetters ? 0.42 : 0.64) * ppm, silCol, silOutline, false, -0.04, 0.9)
     }
 
-    // 4) Radical Ford Raptor T1+ Style Sweeping Motorsport Typography (100% full wordmark, auto-fitted inside safe flank zone — ZERO letter clipping!)
+    // 4) Dynamic Asymmetric Motorsport Side Typography — 5 distinct BIG bold layouts across different flank zones/corners/angles!
+    //    (Eliminates monotonous uniform middle-of-door sizing; every car gets its own aggressive racing composition with ZERO clipping!)
     if (bigLetters) {
-      const textCenterX = doorMidX
-      const textCenterY = isDesert ? sillY + bodySpanY * 0.5 : sillY + bodySpanY * 0.42
-      const safeMaxW = doorSpan * 0.9 * ppm
-      const safeMaxH = bodySpanY * (isDesert ? 0.34 : 0.37) * ppm
-
-      g.save()
-      g.translate(px(textCenterX), py(textCenterY))
-      if (leftSide) g.scale(-1, 1)
-      // Dynamic forward-swept motorsport tilt (matches Raptor T1+ radical kinetic energy!)
-      const slantRad = isDesert ? -0.105 : -0.082
-      g.rotate(slantRad)
-
-      let fontH = Math.min(safeMaxH, (isDesert ? 0.265 : 0.225) * ppm)
+      const layoutMode = l.pattern % 5
       const setHeroFont = (hPx: number) => `italic 900 ${hPx}px "Arial Black", Impact, "Segoe UI Black", sans-serif`
-      g.font = setHeroFont(fontH)
-      const measured0 = g.measureText(heroWord).width
-      if (measured0 > safeMaxW) {
-        fontH *= safeMaxW / measured0
+      const subTag = isDesert ? 'DAKAR T1+ RAID' : l.pattern === 4 ? 'GROUP A 4WD' : 'FACTORY WRC'
+
+      // Helper to render crisp high-impact motorsport wordmark with guaranteed bounding box fit & varied radical treatments
+      const renderHeroWord = (opts: {
+        cx: number
+        cy: number
+        maxW: number
+        maxH: number
+        slant: number
+        stretchX?: number
+        backdrop: 'raptorStripes' | 'ghostEcho' | 'slashBar' | 'none'
+        showSub?: boolean
+        subAlign?: 'right' | 'left' | 'center'
+      }) => {
+        const stretch = opts.stretchX ?? 1.0
+        g.save()
+        g.translate(px(opts.cx), py(opts.cy))
+        if (leftSide) g.scale(-1, 1)
+        g.rotate(opts.slant)
+        g.scale(stretch, 1)
+
+        let fontH = opts.maxH * ppm
         g.font = setHeroFont(fontH)
+        const maxUnscaledW = (opts.maxW * ppm) / stretch
+        const measured = g.measureText(heroWord).width
+        if (measured > maxUnscaledW) {
+          fontH *= maxUnscaledW / measured
+          g.font = setHeroFont(fontH)
+        }
+        const textW = g.measureText(heroWord).width
+        g.textAlign = 'center'
+        g.textBaseline = 'middle'
+        g.lineJoin = 'round'
+
+        // Distinct graphic backdrop per layout style!
+        if (opts.backdrop === 'raptorStripes') {
+          const barW = Math.min(maxUnscaledW * 1.04, textW + fontH * 0.45)
+          const barH = fontH * 0.84
+          for (let si = 0; si < 5; si++) {
+            const sy = -barH * 0.5 + (si / 5) * barH
+            const sh = (barH / 5) * 0.54
+            const skewX = fontH * 0.24
+            const shift = (si - 2) * fontH * 0.06
+            g.fillStyle = si % 2 === 0 ? (l.a1 === '#101215' ? l.a2 : l.a1) : l.a2 === '#141820' ? '#e11d2e' : l.a2
+            g.globalAlpha = 0.8
+            g.beginPath()
+            g.moveTo(-barW * 0.5 + shift + skewX, sy)
+            g.lineTo(barW * 0.5 + shift + skewX, sy)
+            g.lineTo(barW * 0.5 + shift - skewX * 0.3, sy + sh)
+            g.lineTo(-barW * 0.5 + shift - skewX * 0.3, sy + sh)
+            g.closePath()
+            g.fill()
+          }
+          g.globalAlpha = 1
+        } else if (opts.backdrop === 'ghostEcho') {
+          // Oversized aggressive offset motorsport outline echo behind the main wordmark!
+          g.save()
+          g.globalAlpha = 0.48
+          g.lineWidth = fontH * 0.055
+          g.strokeStyle = l.a1 === '#101215' ? '#ffffff' : l.a1
+          g.strokeText(heroWord, -fontH * 0.14, -fontH * 0.18)
+          g.strokeStyle = '#ffffff'
+          g.globalAlpha = 0.24
+          g.strokeText(heroWord, fontH * 0.16, fontH * 0.18)
+          g.restore()
+        } else if (opts.backdrop === 'slashBar') {
+          // Single sharp slanted motorsport underline wedge + speed ticks
+          const uw = Math.min(maxUnscaledW * 1.05, textW * 1.08)
+          g.fillStyle = l.a1 === '#101215' ? l.a2 : l.a1
+          g.globalAlpha = 0.9
+          g.beginPath()
+          g.moveTo(-uw * 0.5 + fontH * 0.12, fontH * 0.42)
+          g.lineTo(uw * 0.5 + fontH * 0.2, fontH * 0.42)
+          g.lineTo(uw * 0.5, fontH * 0.58)
+          g.lineTo(-uw * 0.5 - fontH * 0.08, fontH * 0.58)
+          g.closePath()
+          g.fill()
+          g.globalAlpha = 1
+        }
+
+        // Hard 3D extruded dark drop shadow
+        g.fillStyle = 'rgba(4,6,10,0.92)'
+        g.fillText(heroWord, fontH * 0.06, fontH * 0.08)
+
+        // Thick razor dark motorsport contour + bright inner keyline
+        g.lineWidth = fontH * 0.18
+        g.strokeStyle = '#05070b'
+        g.strokeText(heroWord, 0, 0)
+        g.lineWidth = fontH * 0.06
+        g.strokeStyle = hasChrome ? chromeCol : '#ffffff'
+        g.strokeText(heroWord, 0, 0)
+
+        // Bold metallic / liquid-chrome gradient fill
+        const txtG = g.createLinearGradient(0, -fontH * 0.54, 0, fontH * 0.54)
+        if (hasChrome) {
+          txtG.addColorStop(0, '#ffffff')
+          txtG.addColorStop(0.4, chromeCol)
+          txtG.addColorStop(0.54, '#ffffff')
+          txtG.addColorStop(1, chromeCol)
+        } else if (styleIdx === 1 || lightBase) {
+          txtG.addColorStop(0, '#ffffff')
+          txtG.addColorStop(0.55, '#edf2f8')
+          txtG.addColorStop(1, '#bcc7d6')
+        } else {
+          txtG.addColorStop(0, '#ffffff')
+          txtG.addColorStop(0.46, '#f6f8fc')
+          txtG.addColorStop(0.53, l.a1 === '#101215' ? '#f2f5fa' : l.a1)
+          txtG.addColorStop(1, l.a2 === '#141820' ? '#e11d2e' : l.a2)
+        }
+        g.fillStyle = txtG
+        g.fillText(heroWord, 0, 0)
+
+        // Optional compact sub-tagline nestled asymmetrically
+        if (opts.showSub) {
+          const subH = Math.max(fontH * 0.18, 0.036 * ppm)
+          const subX = opts.subAlign === 'right' ? textW * 0.24 : opts.subAlign === 'left' ? -textW * 0.24 : 0
+          g.font = `italic 900 ${subH}px "Arial Black", Impact, sans-serif`
+          g.lineWidth = subH * 0.24
+          g.strokeStyle = '#05070a'
+          g.strokeText(subTag, subX, fontH * 0.64)
+          g.fillStyle = l.a1 === '#101215' ? '#ffffff' : l.a1
+          g.fillText(subTag, subX, fontH * 0.64)
+        }
+        g.restore()
+
+        // Mirror-chrome mask synced identically to rendered text transform!
+        if (cg) {
+          cg.save()
+          cg.translate(px(opts.cx), py(opts.cy))
+          if (leftSide) cg.scale(-1, 1)
+          cg.rotate(opts.slant)
+          cg.scale(stretch, 1)
+          cg.font = setHeroFont(fontH)
+          cg.textAlign = 'center'
+          cg.textBaseline = 'middle'
+          cg.fillStyle = '#ffffff'
+          cg.fillText(heroWord, 0, 0)
+          cg.restore()
+        }
       }
-      const textW = g.measureText(heroWord).width
 
-      // 4a) Radical Ford Raptor-style angled striped speed-bar backdrop tightly behind the wordmark!
-      const barPadX = fontH * 0.28
-      const barW = Math.min(safeMaxW * 1.04, textW + barPadX * 2)
-      const barH = fontH * 0.78
-      const stripeCount = 5
-      for (let si = 0; si < stripeCount; si++) {
-        const sy = -barH * 0.5 + (si / stripeCount) * barH
-        const sh = (barH / stripeCount) * 0.54
-        const skewX = fontH * 0.22
-        const shift = (si - 2) * fontH * 0.06
-        g.fillStyle = si % 2 === 0 ? (l.a1 === '#101215' ? l.a2 : l.a1) : l.a2 === '#141820' ? '#e11d2e' : l.a2
-        g.globalAlpha = 0.78
-        g.beginPath()
-        g.moveTo(-barW * 0.52 + shift + skewX, sy)
-        g.lineTo(barW * 0.52 + shift + skewX, sy)
-        g.lineTo(barW * 0.52 + shift - skewX * 0.3, sy + sh)
-        g.lineTo(-barW * 0.52 + shift - skewX * 0.3, sy + sh)
-        g.closePath()
-        g.fill()
-      }
-      g.globalAlpha = 1
-
-      g.textAlign = 'center'
-      g.textBaseline = 'middle'
-      g.lineJoin = 'round'
-
-      // 4b) Hard 3D extruded dark motorsport drop shadow
-      g.fillStyle = 'rgba(4,6,10,0.92)'
-      g.fillText(heroWord, fontH * 0.055, fontH * 0.075)
-
-      // 4c) Thick razor dark contour outline + crisp inner accent keyline
-      g.lineWidth = fontH * 0.18
-      g.strokeStyle = '#06080c'
-      g.strokeText(heroWord, 0, 0)
-      g.lineWidth = fontH * 0.065
-      g.strokeStyle = hasChrome ? chromeCol : '#ffffff'
-      g.strokeText(heroWord, 0, 0)
-
-      // 4d) Bold metallic racing gradient fill (or bright liquid mirror-chrome when hasChrome!)
-      const txtG = g.createLinearGradient(0, -fontH * 0.52, 0, fontH * 0.52)
-      if (hasChrome) {
-        txtG.addColorStop(0, '#ffffff')
-        txtG.addColorStop(0.42, chromeCol)
-        txtG.addColorStop(0.54, '#ffffff')
-        txtG.addColorStop(1, chromeCol)
-      } else if (styleIdx === 1 || lightBase) {
-        txtG.addColorStop(0, '#ffffff')
-        txtG.addColorStop(0.52, '#edf2f8')
-        txtG.addColorStop(1, '#c2ccd8')
+      if (layoutMode === 0) {
+        // LAYOUT A — FORD RAPTOR T1+ REAR-QUARTER HERO WRAP (BIG bold sweeping letters shifted back into the rear flank/haunch!)
+        const rearX0 = Math.max(r + 0.18, rx - Ra * 0.45)
+        const rearX1 = doorMidX + doorSpan * 0.34
+        const rearY = Math.min(b - 0.17, Math.max(sillY + bodySpanY * 0.56, (c.Ra ?? 0.41) * 1.48))
+        renderHeroWord({
+          cx: (rearX0 + rearX1) * 0.5,
+          cy: rearY,
+          maxW: Math.max(0.88, rearX1 - rearX0),
+          maxH: bodySpanY * (isDesert ? 0.44 : 0.48),
+          slant: -0.115,
+          stretchX: 1.06,
+          backdrop: 'raptorStripes',
+          showSub: true,
+          subAlign: 'left',
+        })
+        // Bold race number tucked cleanly into the opposite lower-front door corner!
+        txt(`#${l.number}`, Math.min(doorMaxX - 0.08, fx - Ra - 0.22), sillY + bodySpanY * 0.32, 0.135, '#ffffff', true, '#06080c', 0.44)
+      } else if (layoutMode === 1) {
+        // LAYOUT B — HOONIGAN / M-SPORT MEGA DIAGONAL SLASH (HUGE steep kinetic lettering sweeping across full door slab!)
+        renderHeroWord({
+          cx: doorMidX - 0.03,
+          cy: sillY + bodySpanY * 0.52,
+          maxW: doorSpan * 1.08,
+          maxH: bodySpanY * (isDesert ? 0.52 : 0.56),
+          slant: -0.19,
+          stretchX: 0.98,
+          backdrop: 'ghostEcho',
+          showSub: false,
+        })
+        txt(`#${l.number}`, Math.max(r + 0.32, rx - 0.12), b - 0.16, 0.12, hasChrome ? chromeCol : l.a1, true, '#06080c', 0.4)
+      } else if (layoutMode === 2) {
+        // LAYOUT C — ASYMMETRIC FRONT-CORNER PUNCH (pushed forward toward front wheel arch / A-pillar + HUGE ghost number on rear quarter!)
+        const frontSpan = doorSpan * 0.94
+        renderHeroWord({
+          cx: doorMaxX - frontSpan * 0.44,
+          cy: sillY + bodySpanY * 0.46,
+          maxW: frontSpan,
+          maxH: bodySpanY * (isDesert ? 0.42 : 0.46),
+          slant: -0.06,
+          stretchX: 1.04,
+          backdrop: 'slashBar',
+          showSub: true,
+          subAlign: 'right',
+        })
+        // Oversized bold competition number anchored dynamically on rear flank/quarter!
+        txt(`#${l.number}`, Math.max(r + 0.36, rx + 0.02), Math.min(b - 0.17, sillY + bodySpanY * 0.72), 0.175, '#ffffff', true, '#05070b', 0.56)
+      } else if (layoutMode === 3) {
+        // LAYOUT D — HIGH-SHOULDER STRETCHED BELTLINE BANNER (sweeping wide & bold high across door + rear quarter crest!)
+        const hiX0 = Math.max(r + 0.24, rx - 0.18)
+        const hiX1 = Math.min(doorMaxX + 0.06, fx - Ra - 0.06)
+        renderHeroWord({
+          cx: (hiX0 + hiX1) * 0.5,
+          cy: b - Math.min(0.22, bodySpanY * 0.25),
+          maxW: Math.max(1.0, hiX1 - hiX0),
+          maxH: bodySpanY * (isDesert ? 0.38 : 0.42),
+          slant: -0.035,
+          stretchX: 1.18,
+          backdrop: 'none',
+          showSub: false,
+        })
+        // Large punchy lower-front competition number balancing the asymmetric upper banner!
+        txt(`#${l.number}`, doorMaxX - 0.24, sillY + bodySpanY * 0.32, 0.14, hasChrome ? chromeCol : '#ffffff', true, '#06080c', 0.46)
       } else {
-        txtG.addColorStop(0, '#ffffff')
-        txtG.addColorStop(0.48, '#f5f8fc')
-        txtG.addColorStop(0.54, l.a1 === '#101215' ? '#f2f5fa' : l.a1)
-        txtG.addColorStop(1, l.a2 === '#141820' ? '#e11d2e' : l.a2)
+        // LAYOUT E — REAR-LOWER AGGRESSIVE CORNER BLOCK (HUGE punchy letters anchored toward rear-lower door corner + upper-front number!)
+        const loSpan = doorSpan * 0.98
+        renderHeroWord({
+          cx: doorMinX + loSpan * 0.46,
+          cy: sillY + bodySpanY * 0.4,
+          maxW: loSpan,
+          maxH: bodySpanY * (isDesert ? 0.46 : 0.5),
+          slant: -0.125,
+          stretchX: 1.02,
+          backdrop: 'raptorStripes',
+          showSub: true,
+          subAlign: 'right',
+        })
+        const nx = Math.min(doorMaxX + 0.04, xa - 0.04)
+        txt(`#${l.number}`, nx, b - 0.16, 0.115, '#ffffff', true, '#06080c', 0.42)
       }
-      g.fillStyle = txtG
-      g.fillText(heroWord, 0, 0)
-
-      // 4e) Crisp sub-tagline racing micro-badge cleanly nestled right beneath the wordmark (like "RAPTOR" under "FORD"!)
-      const subTag = isDesert ? 'DAKAR T1+ RAID' : l.pattern === 4 ? 'GROUP A 4WD' : 'FACTORY WRC SPEC'
-      const subH = Math.max(fontH * 0.2, 0.036 * ppm)
-      g.font = `italic 900 ${subH}px "Arial Black", Impact, sans-serif`
-      g.lineWidth = subH * 0.24
-      g.strokeStyle = '#05070a'
-      g.strokeText(subTag, fontH * 0.14, fontH * 0.62)
-      g.fillStyle = l.a1 === '#101215' ? '#ffffff' : l.a1
-      g.fillText(subTag, fontH * 0.14, fontH * 0.62)
-      g.restore()
-
-      // Paint full crisp hero wordmark into mirror-chrome mask on chrome-enabled liveries!
-      if (cg) {
-        cg.save()
-        cg.translate(px(textCenterX), py(textCenterY))
-        if (leftSide) cg.scale(-1, 1)
-        cg.rotate(slantRad)
-        cg.font = setHeroFont(fontH)
-        cg.textAlign = 'center'
-        cg.textBaseline = 'middle'
-        cg.fillStyle = '#ffffff'
-        cg.fillText(heroWord, 0, 0)
-        cg.restore()
-      }
-
-      // Compact WRC front-fender competition number cleanly positioned on upper shoulder
-      const nx = Math.min(doorMaxX + 0.04, xa - 0.04)
-      const ny = b - 0.15
-      txt(`#${l.number}`, nx, ny, 0.082, '#ffffff', true, '#06080c', 0.36)
     } else {
       const nx = Math.min(doorMaxX - 0.16, doorMidX + 0.14)
       const ny = b - 0.26
@@ -672,11 +787,15 @@ export function paintLivery(l: Livery, c: LiveryCtx): LiveryTextures {
       txt(l.number, nx - 0.01, ny - 0.028, l.number.length > 2 ? 0.135 : 0.17, '#0a0b0e', false)
     }
 
-    // 5) Crisp High-Contrast Bumper & Haunch Motorsport Sponsor Decals (safely scaled to body height & bounded!)
-    txt(l.sponsors[2] ?? 'KAIRO', f - 0.26, sillY + bodySpanY * 0.28, 0.054, '#ffffff', true, '#06080c', 0.34)
-    txt(l.sponsors[1], r + 0.56, b - 0.11, 0.064, '#ffffff', true, '#06080c', 0.54)
-    txt(l.sponsors[0], r + 0.28, sillY + bodySpanY * 0.28, 0.05, '#ffffff', true, '#06080c', 0.38)
-    txt(l.name, doorMidX, sillY + 0.085, 0.044, '#ffffff', true, '#06080c', doorSpan * 0.72)
+    // 5) Crisp High-Contrast Bumper & Haunch Motorsport Sponsor Decals (cleanly raised above sill edge so ZERO bottom-edge clipping!)
+    txt(l.sponsors[2] ?? 'KAIRO', f - 0.28, sillY + bodySpanY * 0.28, 0.052, '#ffffff', true, '#06080c', 0.34)
+    if (l.pattern % 5 !== 0 && l.pattern % 5 !== 3) {
+      txt(l.sponsors[1], r + 0.52, b - 0.12, 0.06, '#ffffff', true, '#06080c', 0.48)
+    }
+    txt(l.sponsors[0], r + 0.3, sillY + bodySpanY * 0.26, 0.048, '#ffffff', true, '#06080c', 0.36)
+    if (l.pattern % 5 !== 4) {
+      txt(l.name, doorMidX, sillY + Math.max(0.115, bodySpanY * 0.14), 0.042, '#ffffff', true, '#06080c', doorSpan * 0.68)
+    }
 
     return { color: side, chrome: cCanvas }
   }

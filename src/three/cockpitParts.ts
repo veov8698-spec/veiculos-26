@@ -674,12 +674,12 @@ function ribbon(pts: THREE.Vector3[], width: number, thick: number, wd: THREE.Ve
 }
 
 /** unbuckled 6-point race harness: webbing drapes loosely over the seat and hangs down with metal tongues */
-export function hangingHarness(M: Mats, seatX: number, seatY: number, z: number, barX: number, barY: number, red: boolean): THREE.Group {
+export function hangingHarness(M: Mats, seatX: number, seatY: number, z: number, barX: number, barY: number, red: boolean, seatScale = 1): THREE.Group {
   const g = new THREE.Group()
   g.name = 'Harness_6pt_Hanging'
   const web = new THREE.MeshStandardMaterial({ color: 0xffffff, map: red ? webbingTex('#a50f16', '#5a070b') : webbingTex('#202328', '#0c0d0f'), roughness: 0.86, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.4 })
   web.name = red ? 'MI_Harness_Webbing_Red_Hang' : 'MI_Harness_Webbing_Hang'
-  const L = (x: number, y: number, zo: number) => V(seatX + x, seatY + y, z + zo)
+  const L = (x: number, y: number, zo: number) => V(seatX + x, seatY + y * seatScale, z + zo)
   const cs = Math.cos(0.2),
     sn = Math.sin(0.2)
   const onBack = (hv: number, d: number, zo: number) => L(-0.24 - hv * sn + 0.055 * cs + d * cs, 0.12 + hv * cs + 0.055 * sn + d * sn, zo)
@@ -705,14 +705,16 @@ export function hangingHarness(M: Mats, seatX: number, seatY: number, z: number,
 
   for (const s of [-1, 1]) {
     const zo = s * 0.14
-    // shoulder strap: harness bar → behind the shell → slot → drapes down the front of the backrest → rests on the cushion
+    // Shoulder strap: routes cleanly straight from roll-cage harness bar into the backrest harness slot (hv = 0.50 — NEVER rises above seat or roof!)
+    const slotBack = onBack(0.5, -0.1, zo)
+    const anchorY = Math.min(barY, slotBack.y + 0.01)
     const pts = [
-      V(barX, barY, z + s * 0.1),
-      onBack(0.9, -0.17, zo),
-      onBack(0.62, -0.12, zo),
-      onBack(0.5, -0.05, zo),
-      onBack(0.5, 0.012, zo),
-      onBack(0.46, 0.03, zo * 0.98),
+      V(barX, anchorY, z + s * 0.12),
+      V((barX + slotBack.x) * 0.5, (anchorY + slotBack.y) * 0.5, z + s * 0.13),
+      slotBack,
+      onBack(0.5, -0.04, zo),
+      onBack(0.495, 0.014, zo),
+      onBack(0.45, 0.032, zo * 0.98),
       onBack(0.34, 0.034, zo * 0.95),
       onBack(0.2, 0.03, zo * 0.92),
       L(-0.14, 0.208, s * 0.12),

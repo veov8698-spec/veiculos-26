@@ -578,10 +578,16 @@ export function buildCar(s: CarSpec): BuiltCar {
   bodyGrp.add(bodyMesh)
   const cutMats = [cav, well, hole]
 
-  // ------------------------------------------------------------ AAA organic curved-arch greenhouse (ZERO protruding A-pillar/roof spikes!)
-  const zb = (x: number) => lerp(m.hw(s.xa) * 0.855, m.hw(s.xd) * 0.845, THREE.MathUtils.clamp((s.xa - x) / (s.xa - s.xd), 0, 1))
+  // ------------------------------------------------------------ AAA organic curved-arch greenhouse (ZERO protruding A-pillar/roof spikes or waist-pinch seal dipping!)
+  const zb = (x: number) => {
+    const t = THREE.MathUtils.clamp((s.xa - x) / Math.max(0.2, s.xa - s.xd), 0, 1)
+    const linZ = lerp(m.hw(s.xa) * 0.84, m.hw(s.xd) * 0.82, t)
+    // Strictly clamp to the TRUE local beltline deck corner at station x so wide-fender pinched-waist cars (Volt/Lion/Wide) NEVER dip seals/pillars down the door flank!
+    const localDeckMax = m.hw(x) * (isDesert ? 0.89 : lerp(0.84, 0.78, t))
+    return Math.min(linZ, localDeckMax)
+  }
   const zt = (x: number) => lerp(s.wtF, s.wtR, THREE.MathUtils.clamp((s.xb - x) / (s.xb - s.xc), 0, 1))
-  const yb = (x: number) => m.topYatZ(x, zb(x)) - 0.012
+  const yb = (x: number) => Math.max(m.top(x) - 0.032, m.topYatZ(x, zb(x)) - 0.008)
   // Smooth organic longitudinal roofline undulation/arch (curves down smoothly into windshield & rear headers like Hyundai i20 N Rally1!)
   const roofDropF = 0.038
   const roofDropR = 0.028
@@ -800,10 +806,10 @@ export function buildCar(s: CarSpec): BuiltCar {
         const sailMesh = mesh(curvedSlab(evalCabSail, V(0, 0, sd), 0.024, 10, 8), M.paint, `Dakar_CabSail_${sd > 0 ? 'R' : 'L'}`)
         gh.add(sailMesh)
       } else if (isSteelSeg) {
-        const a = V(bf, yb(bf), sd * zb(bf))
-        const b = V(br, yb(br), sd * zb(br))
-        const c = V(tr, roofEdgeY(tr), sd * zt(tr))
-        const d = V(tf, roofEdgeY(tf), sd * zt(tf))
+        const a = V(bf, yb(bf) + 0.008, sd * (zb(bf) - 0.004))
+        const b = V(br, yb(br) + 0.008, sd * (zb(br) - 0.004))
+        const c = V(tr, roofEdgeY(tr) - 0.004, sd * (zt(tr) - 0.004))
+        const d = V(tf, roofEdgeY(tf) - 0.004, sd * (zt(tf) - 0.004))
         gh.add(steelWindowGrille(a, b, c, d, V(0, 0, sd), M, false))
       } else {
         const evalSide = makeSideEval(bf, tf, br, tr, sd, 0.008)
@@ -889,8 +895,8 @@ export function buildCar(s: CarSpec): BuiltCar {
       gh.add(mesh(bentTube(dloPts, 0.0052, 0.02, 8, 48), M.satinBlack, `Window_ArchTrim_${sd > 0 ? 'R' : 'L'}`))
     }
 
-    if (hasB) pillar(V(xB, yb(xB), sd * zb(xB)), V(xB, roofEdgeY(xB) - 0.006, sd * (zt(xB) - 0.006)), 0.078, M.glossBlack, `Pillar_B_${sd > 0 ? 'R' : 'L'}`)
-    else if (sideHasRearGrille) pillar(V(xArmorSplit, yb(xArmorSplit), sd * zb(xArmorSplit)), V(xArmorSplitT, roofEdgeY(xArmorSplitT) - 0.006, sd * (zt(xArmorSplitT) - 0.006)), 0.064, M.satinBlack, `Pillar_ArmorSplit_${sd > 0 ? 'R' : 'L'}`)
+    if (hasB) pillar(V(xB, yb(xB) + 0.004, sd * (zb(xB) - 0.002)), V(xB, roofEdgeY(xB) - 0.006, sd * (zt(xB) - 0.006)), 0.078, M.glossBlack, `Pillar_B_${sd > 0 ? 'R' : 'L'}`)
+    else if (sideHasRearGrille) pillar(V(xArmorSplit, yb(xArmorSplit) + 0.006, sd * (zb(xArmorSplit) - 0.003)), V(xArmorSplitT, roofEdgeY(xArmorSplitT) - 0.006, sd * (zt(xArmorSplitT) - 0.006)), 0.054, M.satinBlack, `Pillar_ArmorSplit_${sd > 0 ? 'R' : 'L'}`)
 
     // Detailed 3-Part Door Window Emergence Slot (Outer Rubber Scraper + Deep Pitch-Black Door Slot Groove + Inner Felt Weatherstrip!)
     const x1 = s.xa - 0.045,
@@ -1106,8 +1112,8 @@ export function buildCar(s: CarSpec): BuiltCar {
     xb: s.xb,
     xc: s.xc,
     wRoof: s.wtF - 0.07,
-    driverZ: -0.36,
-    seatLow: floorY + 0.17,
+    driverZ: -Math.min(0.35, Math.max(0.24, Math.min(s.wtF, s.wtR) - 0.23)),
+    seatLow: floorY + 0.14,
   }
   const interior = buildInterior(M, cabin, { harnessRed: s.harnessRed, seatAccent: s.seatAccent, wheelWrap: s.wheelWrap, ambient: parseInt(s.livery.a1.replace('#', '').slice(0, 6), 16) || 0x1b5be0, carId: s.id, carName: s.name })
   root.add(interior)
@@ -1960,33 +1966,23 @@ export function buildCar(s: CarSpec): BuiltCar {
           }
         }
 
-        // Distinct 3D Side Body Aero Details per Vehicle AeroStyle (keep rear door handle 100% unobstructed on 4-door sedans!)
-        if (s.aeroStyle === 'rally1' || (s.aeroStyle === 'shark' && s.doors === 4)) {
-          // Toyota GR Yaris Rally1 vertical front-fender trailing extractor louver bay!
-          const vx = fx - Ra - 0.055
+        // Distinct 3D Side Body Aero Details per Vehicle AeroStyle (tucked cleanly behind front wheel arch — NEVER blocks door/quarter typography!)
+        if (s.aeroStyle === 'rally1' || s.aeroStyle === 'shark') {
+          // Sleek flush carbon front-fender trailing brake-cooling extractor gill bay (replaces bulky door-covering side brick!)
+          const vx = fx - Ra - 0.06
           const vy = T.R + 0.12
           const vz = m.surfaceZ(vx, vy)
-          const ventBay = mesh(new THREE.BoxGeometry(0.09, 0.22, 0.018), M.glossBlack, 'Fender_ExtractorVent')
+          const isShark = s.aeroStyle === 'shark'
+          const ventBay = mesh(new THREE.BoxGeometry(isShark ? 0.075 : 0.085, isShark ? 0.19 : 0.21, 0.014), isShark ? M.carbonGloss : M.glossBlack, 'Fender_ExtractorVent')
           ventBay.position.set(vx, vy, sd * (vz - 0.002))
-          ventBay.rotation.y = sd * 0.18
+          ventBay.rotation.y = sd * 0.16
           trimGrp.add(ventBay)
           for (let k = -1; k <= 1; k++) {
-            const louv = mesh(new THREE.BoxGeometry(0.065, 0.01, 0.024), M.glossBlack, 'Fender_Louver')
-            louv.position.set(vx, vy + k * 0.055, sd * (vz + 0.004))
-            louv.rotation.z = -0.25
+            const louv = mesh(new THREE.BoxGeometry(0.056, 0.0085, 0.02), isShark ? M.carbonGloss : M.glossBlack, 'Fender_Louver')
+            louv.position.set(vx, vy + k * 0.05, sd * (vz + 0.003))
+            louv.rotation.z = -0.26
             trimGrp.add(louv)
           }
-        } else if (s.aeroStyle === 'shark') {
-          // Hyundai / Mid-Engine WRC rear-quarter side-pod air intake scoop ahead of rear wheel!
-          const sxScoop = rx + Ra + 0.12
-          const syScoop = s.beltR - 0.24
-          const szScoop = m.surfaceZ(sxScoop, syScoop)
-          const scoopOuter = mesh(new THREE.BoxGeometry(0.28, 0.16, 0.038), M.glossBlack, 'SidePod_AirScoop')
-          scoopOuter.position.set(sxScoop, syScoop, sd * (szScoop + 0.01))
-          scoopOuter.rotation.y = -sd * 0.14
-          const scoopMesh = mesh(new THREE.BoxGeometry(0.012, 0.125, 0.032), M.meshGrille, 'SidePod_Mesh')
-          scoopMesh.position.set(sxScoop + 0.135, syScoop, sd * (szScoop + 0.014))
-          trimGrp.add(scoopOuter, scoopMesh)
         } else {
           // Group-A amber fender side-marker repeater + duralumin stone guard
           const mx = fx - Ra - 0.08
@@ -3264,27 +3260,34 @@ export function buildCar(s: CarSpec): BuiltCar {
     dakarGrp.name = 'Desert_DakarT1_Kit'
     const cargoStrapMat = wovenCargoStrapMat(s.livery.a1, '#1a1d24')
 
-    // 1) Sculpted Dakar T1+ Carbon Side-Pod Cooling Air-Intake Scoops behind doors (100% clear ahead of oversized rear wheel arch!)
+    // 1) Sleek Tapered Dakar T1+ Carbon Upper-Shoulder Cooling Scoops tucked cleanly along the rear buttress shoulder (NEVER blocks door/flank typography!)
     for (const sd of [-1, 1] as (-1 | 1)[]) {
-      const scX = -0.52
-      const scY = (s.y0 + s.beltR) * 0.5 + 0.04
+      const scX = s.xd - 0.1
+      const scY = s.beltR - 0.075
       const scZ = m.surfaceZ(scX, scY)
       const scoopGrp = new THREE.Group()
       scoopGrp.name = `Dakar_SidePodIntake_${sd > 0 ? 'R' : 'L'}`
-      scoopGrp.position.set(scX, scY, sd * (scZ - 0.004))
-      scoopGrp.rotation.y = -sd * 0.1
+      scoopGrp.position.set(scX, scY, sd * (scZ - 0.006))
+      scoopGrp.rotation.y = -sd * 0.08
 
-      // Sleek beveled carbon shroud housing flush against rear quarter flank
-      const shFrame = mesh(new THREE.BoxGeometry(0.36, 0.24, 0.055), M.carbonGloss, 'SidePod_CarbonShroud')
-      shFrame.position.set(0, 0, sd * 0.018)
-      const shGrille = mesh(new THREE.BoxGeometry(0.014, 0.195, 0.044), M.meshGrille, 'SidePod_IntakeMesh')
-      shGrille.position.set(0.175, 0, sd * 0.022)
-      const shAccent = mesh(new THREE.BoxGeometry(0.32, 0.012, 0.01), M.caliper, 'SidePod_AccentStrip')
-      shAccent.position.set(-0.01, -0.105, sd * 0.046)
+      // Streamlined wedge-tapered carbon shroud (thick forward intake mouth tapering cleanly flush into rear haunch!)
+      const wedgeSh = new THREE.Shape()
+      wedgeSh.moveTo(-0.15, 0)
+      wedgeSh.lineTo(0.11, 0)
+      wedgeSh.lineTo(0.12, 0.036)
+      wedgeSh.quadraticCurveTo(0.02, 0.038, -0.15, 0.004)
+      wedgeSh.closePath()
+      const wedgeGeo = extrudeShape(wedgeSh, 0.096, 0.004)
+      wedgeGeo.rotateX(sd > 0 ? Math.PI / 2 : -Math.PI / 2)
+      const shFrame = mesh(wedgeGeo, M.carbonGloss, 'SidePod_CarbonShroud')
+      const shGrille = mesh(new THREE.BoxGeometry(0.01, 0.078, 0.028), M.meshGrille, 'SidePod_IntakeMesh')
+      shGrille.position.set(0.112, 0, sd * 0.018)
+      const shAccent = mesh(new THREE.BoxGeometry(0.22, 0.007, 0.006), M.caliper, 'SidePod_AccentStrip')
+      shAccent.position.set(-0.01, -0.046, sd * 0.022)
       scoopGrp.add(shFrame, shGrille, shAccent)
-      for (const vy of [-0.055, 0, 0.055]) {
-        const vane = mesh(new THREE.BoxGeometry(0.14, 0.009, 0.048), M.satinBlack, 'SidePod_GuideVane')
-        vane.position.set(0.1, vy, sd * 0.022)
+      for (const vy of [-0.02, 0.02]) {
+        const vane = mesh(new THREE.BoxGeometry(0.055, 0.005, 0.026), M.satinBlack, 'SidePod_GuideVane')
+        vane.position.set(0.088, vy, sd * 0.018)
         scoopGrp.add(vane)
       }
       dakarGrp.add(scoopGrp)
