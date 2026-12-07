@@ -459,13 +459,37 @@ export function buildCar(s: CarSpec): BuiltCar {
     for (const sd of [-1, 1]) cuts.push({ geo: new THREE.BoxGeometry(0.4, 0.12, 0.16), mat: hole, p: [hvx, hoodTop(hvx), sd * 0.3], r: [0, 0, -0.14] })
   }
 
-  // Rear Taillight reference dimensions (3D body-conformal corner-wrapping lamps sit 100% flush on the rear crease — NO corner-slicing CSG box!)
+  // Rear Taillight reference dimensions + Clean Inset CSG Recessed Optical Pockets (REAL 30mm physical depth behind clear glass!)
   const hwT = m.hw(xR + 0.04)
   const tlH = 0.128
   const tlY = s.tailTop - 0.1
   const tlCornerZ = Math.max(0.34, m.surfaceZ(xR + 0.045, tlY) - 0.006)
   const tlIn = tlCornerZ * 0.44
   const tlArcW = (tlCornerZ - tlIn) + 0.155 // spans tailgate inboard -> 90° corner fold -> 15.5cm forward along side quarter!
+  const tlCutH = s.tailKind === 'lightBlade' ? tlH * 0.44 : s.tailKind === 'arrowMatrix' ? tlH * 0.52 : tlH * 0.6
+  for (const sd of [-1, 1]) {
+    // Inset strictly inside each TailKind's narrowest outline so perimeter black bezel overlaps Body_Shell 100% light-tight!
+    const zLo = tlIn + (s.tailKind === 'arrowMatrix' ? 0.08 : 0.048)
+    const zHi = tlCornerZ - 0.036
+    if (zHi - zLo > 0.045) {
+      const zMid = (zLo + zHi) * 0.5
+      const sxRear = m.rearSurfX(tlY, sd * zMid)
+      cuts.push({
+        geo: new THREE.BoxGeometry(0.085, tlCutH, zHi - zLo),
+        mat: hole,
+        p: [sxRear + 0.026, tlY, sd * zMid],
+        r: [0, sd * 0.14, 0],
+      })
+    }
+    // Corner wrap sub-pocket inset cleanly inside the curved corner glass
+    const xC = m.rearSurfX(tlY, sd * tlCornerZ)
+    cuts.push({
+      geo: new THREE.BoxGeometry(0.072, tlCutH * 0.92, 0.064),
+      mat: hole,
+      p: [xC + 0.048, tlY, sd * (tlCornerZ - 0.036)],
+      r: [0, sd * 0.62, 0],
+    })
+  }
 
   const tipY = s.y0R + 0.11
   const sideEx = s.exhaustKind === 'wideDual' || s.exhaustKind === 'quad' || s.exhaustKind === 'classicTwin'
@@ -1436,21 +1460,42 @@ export function buildCar(s: CarSpec): BuiltCar {
       trimGrp.add(mir)
     }
 
-    const fcx = isDesert ? xR + 0.28 : xR + 0.65
-    const fcy = yb(fcx) - (isDesert ? 0.14 : 0.16)
-    const fc = fuelCap(M)
-    // Align fuel cap to exact 3D outward panel normal at (fcx, fcy) + 3mm proud -> ZERO clipping or body Z-fighting!
-    const fzC = m.surfaceZ(fcx, fcy)
-    const fxC = fcx + m.rearDeltaX(fcx, fcy, fzC)
-    const dStep = 0.03
-    const pX = V(fcx + dStep + m.rearDeltaX(fcx + dStep, fcy, m.surfaceZ(fcx + dStep, fcy)), fcy, m.surfaceZ(fcx + dStep, fcy))
-    const pY = V(fcx + m.rearDeltaX(fcx, fcy + dStep, m.surfaceZ(fcx, fcy + dStep)), fcy + dStep, m.surfaceZ(fcx, fcy + dStep))
-    const p0 = V(fxC, fcy, fzC)
-    const fcNorm = new THREE.Vector3().crossVectors(pY.sub(p0), pX.sub(p0)).normalize()
-    if (fcNorm.z < 0) fcNorm.negate()
-    fc.position.copy(p0).addScaledVector(fcNorm, 0.003)
-    fc.quaternion.setFromUnitVectors(V(1, 0, 0), fcNorm)
-    trimGrp.add(fc)
+    // Fuel Cap: automatically positioned HIGH on the rear quarter shoulder MAXIMIZING clearance from BOTH wheel arch flare & taillight (ZERO clipping!)
+    {
+      const flareClear = Ra + (isDesert ? 0.155 : 0.125)
+      let bestX = xR + 0.32
+      let bestY = yb(bestX) - 0.095
+      let bestScore = -1e9
+      const xMinCap = xR + 0.28
+      const xMaxCap = Math.min(rx + 0.25, xB - 0.14)
+      for (let i = 0; i <= 16; i++) {
+        const cx = lerp(xMinCap, Math.max(xMinCap + 0.02, xMaxCap), i / 16)
+        const cy = yb(cx) - 0.09
+        const distArch = Math.hypot(cx - rx, cy - T.R)
+        const distTail = cx - (xR + 0.2)
+        // Require generous margin from both wheel arch & taillight wrap!
+        const score = Math.min(distArch - flareClear, distTail - 0.1) + (distArch >= flareClear ? 0.5 : -2.0)
+        if (score > bestScore) {
+          bestScore = score
+          bestX = cx
+          bestY = cy
+        }
+      }
+      const fcx = bestX
+      const fcy = bestY
+      const fc = fuelCap(M)
+      const fzC = m.surfaceZ(fcx, fcy)
+      const fxC = fcx + m.rearDeltaX(fcx, fcy, fzC)
+      const dStep = 0.025
+      const pX = V(fcx + dStep + m.rearDeltaX(fcx + dStep, fcy, m.surfaceZ(fcx + dStep, fcy)), fcy, m.surfaceZ(fcx + dStep, fcy))
+      const pY = V(fcx + m.rearDeltaX(fcx, fcy + dStep, m.surfaceZ(fcx, fcy + dStep)), fcy + dStep, m.surfaceZ(fcx, fcy + dStep))
+      const p0 = V(fxC, fcy, fzC)
+      const fcNorm = new THREE.Vector3().crossVectors(pY.sub(p0), pX.sub(p0)).normalize()
+      if (fcNorm.z < 0) fcNorm.negate()
+      fc.position.copy(p0).addScaledVector(fcNorm, 0.0025)
+      fc.quaternion.setFromUnitVectors(V(1, 0, 0), fcNorm)
+      trimGrp.add(fc)
+    }
 
     if (s.skirts !== 'none') {
       for (const sd of [-1, 1]) {
@@ -1758,9 +1803,12 @@ export function buildCar(s: CarSpec): BuiltCar {
           const u = (lz * outSgn + outHalfSpan) / Math.max(0.05, 2 * outHalfSpan)
           const yWorld = tlY + ly
           const { sx, sz, nx, nz } = evalTailSkin(u, yWorld)
-          // Taper outer dome gently at forward fender tip while keeping sealed optical chamber strictly OUTSIDE Body_Shell (ZERO body bleed-through!)
-          const tipTaper = 1 - 0.34 * THREE.MathUtils.smoothstep(u, 0.82, 1.02)
-          const hOut = lx < 0 ? Math.max(lx, -0.0045) : lx * tipTaper + 0.0025
+          // Real 30mm recessed optical chamber inside carved CSG cavity (middle span), smoothly shallow at pointed tips so ZERO body bleed or CSG gap!
+          const tipTaper = 1 - 0.35 * THREE.MathUtils.smoothstep(u, 0.8, 1.02)
+          const inFade = THREE.MathUtils.smoothstep(u, 0.06, 0.28)
+          const outFade = 1 - THREE.MathUtils.smoothstep(u, 0.64, 0.9)
+          const chamberFade = inFade * outFade
+          const hOut = lx < 0 ? lx * chamberFade + 0.002 * (1 - chamberFade) : lx * tipTaper + 0.0025
           pos.setXYZ(i, sx + nx * hOut, yWorld, sd * (sz + nz * hOut))
         }
         geo.computeVertexNormals()
