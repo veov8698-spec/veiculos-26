@@ -1074,11 +1074,11 @@ export function buildCar(s: CarSpec): BuiltCar {
     return geo
   }
 
-  // 1) Swept-Back 3D Fender-Top Headlamps with Optical Dome Distortion & Custom Contours
+  // 1) Swept-Back 3D Fender-Top Headlamps with Subdivided Optical Dome & Faceted Shroud (seated cleanly flush — ZERO body Z-fighting!)
   for (const sd of [-1, 1]) {
     const hl = headlight(hlW, hlH, hlDepth, s.head, M, sd < 0)
     const fxSurf = m.frontSurfX(hlY, sd * hlZ)
-    hl.position.set(fxSurf - 0.004, hlY, sd * hlZ)
+    hl.position.set(fxSurf + 0.004, hlY, sd * hlZ)
     hl.rotation.order = 'YXZ'
     hl.rotation.y = -sd * hlYaw
     hl.rotation.z = hlRake
@@ -1439,8 +1439,17 @@ export function buildCar(s: CarSpec): BuiltCar {
     const fcx = isDesert ? xR + 0.28 : xR + 0.65
     const fcy = yb(fcx) - (isDesert ? 0.14 : 0.16)
     const fc = fuelCap(M)
-    fc.position.set(fcx + m.rearDeltaX(fcx, fcy, m.surfaceZ(fcx, fcy)), fcy, m.surfaceZ(fcx, fcy))
-    fc.rotation.y = -Math.PI / 2
+    // Align fuel cap to exact 3D outward panel normal at (fcx, fcy) + 3mm proud -> ZERO clipping or body Z-fighting!
+    const fzC = m.surfaceZ(fcx, fcy)
+    const fxC = fcx + m.rearDeltaX(fcx, fcy, fzC)
+    const dStep = 0.03
+    const pX = V(fcx + dStep + m.rearDeltaX(fcx + dStep, fcy, m.surfaceZ(fcx + dStep, fcy)), fcy, m.surfaceZ(fcx + dStep, fcy))
+    const pY = V(fcx + m.rearDeltaX(fcx, fcy + dStep, m.surfaceZ(fcx, fcy + dStep)), fcy + dStep, m.surfaceZ(fcx, fcy + dStep))
+    const p0 = V(fxC, fcy, fzC)
+    const fcNorm = new THREE.Vector3().crossVectors(pY.sub(p0), pX.sub(p0)).normalize()
+    if (fcNorm.z < 0) fcNorm.negate()
+    fc.position.copy(p0).addScaledVector(fcNorm, 0.003)
+    fc.quaternion.setFromUnitVectors(V(1, 0, 0), fcNorm)
     trimGrp.add(fc)
 
     if (s.skirts !== 'none') {
@@ -1749,9 +1758,9 @@ export function buildCar(s: CarSpec): BuiltCar {
           const u = (lz * outSgn + outHalfSpan) / Math.max(0.05, 2 * outHalfSpan)
           const yWorld = tlY + ly
           const { sx, sz, nx, nz } = evalTailSkin(u, yWorld)
-          // Taper lens bulge feather-flush at forward fender tip & keep housing recessed inside body!
-          const tipTaper = 1 - 0.45 * THREE.MathUtils.smoothstep(u, 0.78, 1.02)
-          const hOut = lx < 0 ? Math.max(lx * 0.4, -0.01) : lx * tipTaper + 0.0015
+          // Taper outer dome gently at forward fender tip while keeping sealed optical chamber strictly OUTSIDE Body_Shell (ZERO body bleed-through!)
+          const tipTaper = 1 - 0.34 * THREE.MathUtils.smoothstep(u, 0.82, 1.02)
+          const hOut = lx < 0 ? Math.max(lx, -0.0045) : lx * tipTaper + 0.0025
           pos.setXYZ(i, sx + nx * hOut, yWorld, sd * (sz + nz * hOut))
         }
         geo.computeVertexNormals()

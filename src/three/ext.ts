@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Mats } from './materials'
 import { barBetween, bentTube, cylBetween, extrudeShape, roundedRect, slab, type V3 } from './geo'
-import { plateTex } from './tex'
+import { plateTex, lampOpticsTex } from './tex'
 
 const mesh = (g: THREE.BufferGeometry, m: THREE.Material, name?: string) => {
   const o = new THREE.Mesh(g, m)
@@ -26,45 +26,404 @@ function frameShape(w: number, h: number, r: number, t: number) {
 export type HeadKind = 'dual' | 'round' | 'slim' | 'quad'
 export type TailKind = 'cClamp' | 'arrowMatrix' | 'lightBlade' | 'quadRing' | 'verticalFang'
 
-/** Builds a smooth, densely subdivided 3D convex optical lens dome (+x outward) from a 2D shape so 3D body-bending is silky smooth */
-function convexLensGeo(shape: THREE.Shape, hw: number, hh: number, bulge: number) {
-  const g = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.007,
-    bevelEnabled: true,
-    bevelThickness: 0.0025,
-    bevelSize: 0.0025,
-    bevelSegments: 2,
-    curveSegments: 28,
-  })
-  g.rotateY(Math.PI / 2)
-  // Tessellate long triangles if needed? ExtrudeGeometry cap uses shape points (28 per curve = ~120 perimeter pts).
-  const pos = g.attributes.position
-  for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i),
-      py = pos.getY(i),
-      pz = pos.getZ(i)
-    const r2 = Math.min(1, (pz / Math.max(0.04, hw)) ** 2 + (py / Math.max(0.03, hh)) ** 2)
-    const dome = bulge * (1 - r2)
-    pos.setX(i, px + (px >= 0 ? dome : dome * 0.65))
+/**
+ * Builds a densely subdivided 3D parametric grid shell (+x outward) conforming cleanly to any 2D shape outline.
+ * Solves two huge visual bugs at once:
+ *  1) Eliminates unsubdivided ExtrudeGeometry chord-cutting when bending taillights around 90° rear body corners!
+ *  2) Provides clean normalized (0..1, 0..1) UVs & genuine 3D interior dome curvature for optical Fresnel/prism lens textures!
+ */
+function shapedGridGeo(
+  shape: THREE.Shape,
+  nu: number,
+  nv: number,
+  xBase: number,
+  bulge: number,
+  skirtBackX?: number,
+): THREE.BufferGeometry {
+  const poly = shape.getSpacedPoints(160)
+  let zMin = Infinity,
+    zMax = -Infinity
+  const pzArr = new Float32Array(poly.length)
+  const pyArr = new Float32Array(poly.length)
+  for (let i = 0; i < poly.length; i++) {
+    const z = -poly[i].x
+    const y = poly[i].y
+    pzArr[i] = z
+    pyArr[i] = y
+    if (z < zMin) zMin = z
+    if (z > zMax) zMax = z
   }
+  const zSpan = Math.max(0.02, zMax - zMin)
+  const epsZ = zSpan * 0.004
+
+  const pos: number[] = []
+  const uvs: number[] = []
+  const idx: number[] = []
+
+  const colYMin = new Float32Array(nu + 1)
+  const colYMax = new Float32Array(nu + 1)
+  const colZ = new Float32Array(nu + 1)
+
+  for (let i = 0; i <= nu; i++) {
+    const u = i / nu
+    const zc = THREE.MathUtils.lerp(zMin + epsZ, zMax - epsZ, u)
+    colZ[i] = zc
+    let yLo = Infinity,
+      yHi = -Infinity
+    for (let k = 0; k < poly.length - 1; k++) {
+      const z0 = pzArr[k],
+        z1 = pzArr[k + 1]
+      if ((z0 <= zc && z1 >= zc) || (z1 <= zc && z0 >= zc)) {
+        const dz = z1 - z0
+        const t = Math.abs(dz) > 1e-7 ? (zc - z0) / dz : 0.5
+        const yHit = pyArr[k] + (pyArr[k + 1] - pyArr[k]) * THREE.MathUtils.clamp(t, 0, 1)
+        if (yHit < yLo) yLo = yHit
+        if (yHit > yHi) yHi = yHit
+      }
+    }
+    if (!Number.isFinite(yLo) || !Number.isFinite(yHi) || yHi - yLo < 1e-4) {
+      yLo = -0.002
+      yHi = 0.002
+    }
+    colYMin[i] = yLo
+    colYMax[i] = yHi
+
+    const su = Math.pow(Math.sin(Math.PI * u), 0.52)
+    for (let j = 0; j <= nv; j++) {
+      const v = j / nv
+      const y = THREE.MathUtils.lerp(yLo, yHi, v)
+      const sv = Math.pow(Math.sin(Math.PI * v), 0.52)
+      const dome = bulge * su * sv
+      pos.push(xBase + dome, y, zc)
+      uvs.push(u, v)
+    }
+  }
+
+  const stride = nv + 1
+  for (let i = 0; i < nu; i++) {
+    for (let j = 0; j < nv; j++) {
+      const a = i * stride + j
+      const b = (i + 1) * stride + j
+      const c = (i + 1) * stride + j + 1
+      const d = i * stride + j + 1
+      // (+Y) x (+Z) = +X outward normal!
+      idx.push(a, d, c, a, c, b)
+    }
+  }
+
+  // Optional watertight perimeter side skirt connecting boundary ring back to skirtBackX
+  if (skirtBackX !== undefined && skirtBackX < xBase - 1e-4) {
+    const ring: [number, number, number][] = []
+    for (let i = 0; i <= nu; i++) ring.push([xBase, colYMin[i], colZ[i]])
+    for (let j = 1; j <= nv; j++) ring.push([xBase, THREE.MathUtils.lerp(colYMin[nu], colYMax[nu], j / nv), colZ[nu]])
+    for (let i = nu - 1; i >= 0; i--) ring.push([xBase, colYMax[i], colZ[i]])
+    for (let j = nv - 1; j >= 0; j--) ring.push([xBase, THREE.MathUtils.lerp(colYMin[0], colYMax[0], j / nv), colZ[0]])
+
+    const baseOff = pos.length / 3
+    for (let r = 0; r < ring.length; r++) {
+      const [fx, fy, fz] = ring[r]
+      const u = r / Math.max(1, ring.length - 1)
+      pos.push(fx, fy, fz)
+      uvs.push(u, 0)
+      pos.push(skirtBackX, fy, fz)
+      uvs.push(u, 1)
+    }
+    for (let r = 0; r < ring.length - 1; r++) {
+      const f0 = baseOff + r * 2
+      const b0 = f0 + 1
+      const f1 = f0 + 2
+      const b1 = f0 + 3
+      idx.push(f0, b1, b0, f0, f1, b1)
+    }
+  }
+
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  g.setIndex(idx)
   g.computeVertexNormals()
   return g
 }
 
-/** Builds a crisp gloss-black ceramic perimeter contour ring along a shape's boundary (+x outward) */
-function contourRingMesh(shape: THREE.Shape, hw: number, hh: number, bulge: number, tubeR: number, mat: THREE.Material, name: string) {
-  const pts2 = shape.getPoints(36)
-  const pts3: V3[] = pts2.map((p) => {
-    const py = p.y
-    const pz = -p.x
-    const r2 = Math.min(1, (pz / Math.max(0.04, hw)) ** 2 + (py / Math.max(0.03, hh)) ** 2)
-    return [0.008 + bulge * (1 - r2), py, pz]
+let _tailReflectorMat: THREE.MeshPhysicalMaterial | null = null
+let _tailLensRubyMat: THREE.MeshPhysicalMaterial | null = null
+let _tailLensSmokedMat: THREE.MeshPhysicalMaterial | null = null
+let _headReflectorMat: THREE.MeshPhysicalMaterial | null = null
+let _headLensMat: THREE.MeshPhysicalMaterial | null = null
+
+/** Photorealistic faceted dark-chrome & smoked honeycomb optical reflector chamber texture for rear taillights */
+function taillightReflectorMat(): THREE.MeshPhysicalMaterial {
+  if (_tailReflectorMat) return _tailReflectorMat
+  const W = 512,
+    H = 256
+  const c = document.createElement('canvas')
+  c.width = W; c.height = H
+  const g = c.getContext('2d')!
+  const bc = document.createElement('canvas')
+  bc.width = W; bc.height = H
+  const bg = bc.getContext('2d')!
+
+  // Deep smoked gunmetal chamber base with subtle metallic chrome chamber gradients
+  const baseGrad = g.createLinearGradient(0, 0, 0, H)
+  baseGrad.addColorStop(0, '#090a0e')
+  baseGrad.addColorStop(0.2, '#1f232c')
+  baseGrad.addColorStop(0.5, '#353a46')
+  baseGrad.addColorStop(0.8, '#1b1f28')
+  baseGrad.addColorStop(1, '#08090c')
+  g.fillStyle = baseGrad
+  g.fillRect(0, 0, W, H)
+
+  bg.fillStyle = '#787878'
+  bg.fillRect(0, 0, W, H)
+
+  // Sculpted micro-diamond / hexagonal optical reflector cells catching realistic automotive glints!
+  const cell = 12
+  for (let y = 18; y < H - 18; y += cell) {
+    const rowOff = (Math.floor(y / cell) % 2) * (cell * 0.5)
+    for (let x = 18; x < W - 18; x += cell) {
+      const cx = x + rowOff
+      const shade = 26 + Math.round(((x * 13 + y * 7) % 19) * 1.4)
+      g.fillStyle = `rgb(${shade + 12}, ${shade + 14}, ${shade + 22})`
+      g.beginPath()
+      g.moveTo(cx, y - cell * 0.45)
+      g.lineTo(cx + cell * 0.45, y)
+      g.lineTo(cx, y + cell * 0.45)
+      g.lineTo(cx - cell * 0.45, y)
+      g.closePath()
+      g.fill()
+      g.strokeStyle = 'rgba(0,0,0,0.48)'
+      g.lineWidth = 1.2
+      g.stroke()
+
+      // Crisp faceted bump diamond pyramids
+      bg.fillStyle = '#d4d4d4'
+      bg.beginPath()
+      bg.moveTo(cx, y - cell * 0.4)
+      bg.lineTo(cx + cell * 0.4, y)
+      bg.lineTo(cx, y)
+      bg.closePath()
+      bg.fill()
+      bg.fillStyle = '#383838'
+      bg.beginPath()
+      bg.moveTo(cx, y + cell * 0.4)
+      bg.lineTo(cx - cell * 0.4, y)
+      bg.lineTo(cx, y)
+      bg.closePath()
+      bg.fill()
+    }
+  }
+
+  // Horizontal optical baffle ribs + subtle dark ruby ambient tint inside reflector bowl
+  for (const ry of [H * 0.3, H * 0.7]) {
+    g.fillStyle = 'rgba(6,7,10,0.82)'
+    g.fillRect(0, ry - 4, W, 8)
+    g.fillStyle = 'rgba(210,220,235,0.22)'
+    g.fillRect(0, ry - 5, W, 1.5)
+  }
+  const rad = g.createRadialGradient(W * 0.52, H * 0.5, 16, W * 0.52, H * 0.5, W * 0.48)
+  rad.addColorStop(0, 'rgba(145,16,22,0.24)')
+  rad.addColorStop(0.65, 'rgba(60,8,12,0.12)')
+  rad.addColorStop(1, 'rgba(4,5,8,0.88)')
+  g.fillStyle = rad
+  g.fillRect(0, 0, W, H)
+
+  // Black ceramic perimeter mask frame around the housing edge
+  g.strokeStyle = '#06070a'
+  g.lineWidth = 24
+  g.strokeRect(8, 8, W - 16, H - 16)
+
+  const map = new THREE.CanvasTexture(c)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+  const bump = new THREE.CanvasTexture(bc)
+  bump.anisotropy = 8
+
+  _tailReflectorMat = new THREE.MeshPhysicalMaterial({
+    map,
+    bumpMap: bump,
+    bumpScale: 0.0085,
+    metalness: 0.84,
+    roughness: 0.24,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.65,
   })
-  pts3.push(pts3[0])
-  return mesh(bentTube(pts3, tubeR, 0.015, 8, 48), mat, name)
+  _tailReflectorMat.name = 'MI_Taillight_OpticalReflector'
+  return _tailReflectorMat
 }
 
-/** Corner-wrapping WRC headlamp with convex optical distortion dome, black ceramic contour mask & 4 distinct DRL contour styles! */
+/** Photorealistic micro-prism Fresnel polycarbonate outer taillight lens (rich ruby-smoked OR smoked-clear!) */
+function taillightLensMat(smokedClear: boolean): THREE.MeshPhysicalMaterial {
+  if (smokedClear && _tailLensSmokedMat) return _tailLensSmokedMat
+  if (!smokedClear && _tailLensRubyMat) return _tailLensRubyMat
+  const W = 512,
+    H = 256
+  const c = document.createElement('canvas')
+  c.width = W; c.height = H
+  const g = c.getContext('2d')!
+
+  // Rich automotive translucent ruby/smoked lens color with crisp dark perimeter ceramic frit mask!
+  const bg = g.createLinearGradient(0, 0, 0, H)
+  if (smokedClear) {
+    bg.addColorStop(0, '#14171e')
+    bg.addColorStop(0.18, '#4a505d')
+    bg.addColorStop(0.5, '#6a707e')
+    bg.addColorStop(0.82, '#424754')
+    bg.addColorStop(1, '#12151b')
+  } else {
+    bg.addColorStop(0, '#3a0409')
+    bg.addColorStop(0.18, '#b50c18')
+    bg.addColorStop(0.5, '#d81622')
+    bg.addColorStop(0.82, '#9e0914')
+    bg.addColorStop(1, '#2d0307')
+  }
+  g.fillStyle = bg
+  g.fillRect(0, 0, W, H)
+
+  // Subtle vertical prismatic micro-flutes inside polycarbonate lens
+  for (let x = 0; x < W; x += 6) {
+    g.fillStyle = x % 12 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.09)'
+    g.fillRect(x, 0, 2, H)
+  }
+  // Smoked black perimeter ceramic frit band + micro-dot transition matrix (real OEM tail lamp detail!)
+  g.strokeStyle = 'rgba(8,9,12,0.94)'
+  g.lineWidth = 26
+  g.strokeRect(6, 6, W - 12, H - 12)
+  g.fillStyle = 'rgba(10,11,14,0.65)'
+  for (let x = 22; x < W - 22; x += 7) {
+    g.fillRect(x, 20, 3, 3)
+    g.fillRect(x, H - 23, 3, 3)
+  }
+
+  const map = new THREE.CanvasTexture(c)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+
+  const mat = new THREE.MeshPhysicalMaterial({
+    map,
+    color: smokedClear ? 0xdde2ec : 0xffffff,
+    metalness: 0.04,
+    roughness: 0.04,
+    transparent: true,
+    opacity: smokedClear ? 0.34 : 0.56,
+    normalMap: lampOpticsTex([3, 1.5]),
+    normalScale: new THREE.Vector2(0.46, 0.46),
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.014,
+    ior: 1.54,
+    envMapIntensity: 2.5,
+    depthWrite: false,
+  })
+  mat.name = smokedClear ? 'MI_Lens_Tail_SmokedPrism' : 'MI_Lens_Tail_RubyPrism'
+  if (smokedClear) _tailLensSmokedMat = mat
+  else _tailLensRubyMat = mat
+  return mat
+}
+
+/** Photorealistic dark-chrome headlamp internal shroud + subtle ribbed projector chamber texture */
+function headlightReflectorMat(): THREE.MeshPhysicalMaterial {
+  if (_headReflectorMat) return _headReflectorMat
+  const W = 512,
+    H = 256
+  const c = document.createElement('canvas')
+  c.width = W; c.height = H
+  const g = c.getContext('2d')!
+  const bc = document.createElement('canvas')
+  bc.width = W; bc.height = H
+  const bg = bc.getContext('2d')!
+
+  const gr = g.createLinearGradient(0, 0, 0, H)
+  gr.addColorStop(0, '#0a0c10')
+  gr.addColorStop(0.25, '#2b303a')
+  gr.addColorStop(0.55, '#4c5362')
+  gr.addColorStop(0.85, '#1d2129')
+  gr.addColorStop(1, '#080a0d')
+  g.fillStyle = gr
+  g.fillRect(0, 0, W, H)
+
+  bg.fillStyle = '#808080'
+  bg.fillRect(0, 0, W, H)
+  // Fine brushed dark-chrome & optical shroud ribbing
+  for (let x = 0; x < W; x += 6) {
+    g.fillStyle = x % 12 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.14)'
+    g.fillRect(x, 0, 2, H)
+    bg.fillStyle = x % 12 === 0 ? '#b8b8b8' : '#585858'
+    bg.fillRect(x, 0, 2, H)
+  }
+  g.strokeStyle = '#06070a'
+  g.lineWidth = 26
+  g.strokeRect(8, 8, W - 16, H - 16)
+
+  const map = new THREE.CanvasTexture(c)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+  const bump = new THREE.CanvasTexture(bc)
+  bump.anisotropy = 8
+
+  _headReflectorMat = new THREE.MeshPhysicalMaterial({
+    map,
+    bumpMap: bump,
+    bumpScale: 0.005,
+    metalness: 0.88,
+    roughness: 0.22,
+    clearcoat: 0.5,
+    envMapIntensity: 1.5,
+  })
+  _headReflectorMat.name = 'MI_Headlight_OpticalShroud'
+  return _headReflectorMat
+}
+
+/** Photorealistic crystal-clear headlamp polycarbonate outer dome with black ceramic frit edge mask */
+function headlightLensMat(): THREE.MeshPhysicalMaterial {
+  if (_headLensMat) return _headLensMat
+  const W = 512,
+    H = 256
+  const c = document.createElement('canvas')
+  c.width = W; c.height = H
+  const g = c.getContext('2d')!
+  g.fillStyle = '#eef4ff'
+  g.fillRect(0, 0, W, H)
+  // Perimeter black ceramic frit border so headlight lens sits cleanly framed on the bumper!
+  g.strokeStyle = '#090b0f'
+  g.lineWidth = 24
+  g.strokeRect(6, 6, W - 12, H - 12)
+  g.fillStyle = 'rgba(10,12,16,0.55)'
+  for (let x = 22; x < W - 22; x += 7) {
+    g.fillRect(x, 19, 3, 3)
+    g.fillRect(x, H - 22, 3, 3)
+  }
+  const map = new THREE.CanvasTexture(c)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+
+  _headLensMat = new THREE.MeshPhysicalMaterial({
+    map,
+    color: 0xf4f8ff,
+    metalness: 0.02,
+    roughness: 0.03,
+    transparent: true,
+    opacity: 0.28,
+    normalMap: lampOpticsTex([2, 1]),
+    normalScale: new THREE.Vector2(0.22, 0.22),
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.012,
+    ior: 1.52,
+    envMapIntensity: 2.6,
+    depthWrite: false,
+  })
+  _headLensMat.name = 'MI_Headlight_CrystalPrismLens'
+  return _headLensMat
+}
+
+/** Builds a crisp gloss-black ceramic perimeter contour ring along a shape's boundary (+x outward) */
+function contourRingMesh(shape: THREE.Shape, xBase: number, tubeR: number, mat: THREE.Material, name: string) {
+  const pts2 = shape.getPoints(44)
+  const pts3: V3[] = pts2.map((p) => [xBase, p.y, -p.x])
+  pts3.push(pts3[0])
+  return mesh(bentTube(pts3, tubeR, 0.012, 8, 56), mat, name)
+}
+
+/** Corner-wrapping WRC headlamp with densely subdivided 3D optical dome, faceted dark-chrome shroud & 4 distinct DRL contour styles! */
 export function headlight(w: number, h: number, depth: number, kind: HeadKind, M: Mats, mirrored = false): THREE.Group {
   const g = new THREE.Group()
   g.name = 'Headlight'
@@ -91,22 +450,12 @@ export function headlight(w: number, h: number, depth: number, kind: HeadKind, M
     return s
   }
 
-  // 1) Tapered dark carbon housing shell (tapers inward at rear so ZERO black corners ever poke out!)
-  const housingGeo = extrudeX(makeContour(1.03, 1.04), depth, 0.005)
-  housingGeo.translate(-depth * 0.5 - 0.004, 0, 0)
-  const hp = housingGeo.attributes.position
-  for (let i = 0; i < hp.count; i++) {
-    if (hp.getX(i) < -0.02) {
-      hp.setY(i, hp.getY(i) * 0.75)
-      hp.setZ(i, hp.getZ(i) * 0.78)
-    }
-  }
-  housingGeo.computeVertexNormals()
+  // 1) Watertight Dark Housing Shell + Densely Subdivided Faceted Optical Reflector Shroud (ZERO flat-cap clipping!)
+  const housingGeo = shapedGridGeo(makeContour(1.03, 1.04), 22, 10, -0.008, 0.0, -Math.min(depth * 0.6, 0.055))
   g.add(mesh(housingGeo, M.glossBlack, 'Headlight_Housing'))
 
-  const reflShell = extrudeX(makeContour(0.92, 0.9), 0.012, 0.003)
-  reflShell.translate(-0.018, 0, 0)
-  g.add(mesh(reflShell, M.reflector, 'Headlight_JewelReflector'))
+  const reflGeo = shapedGridGeo(makeContour(0.95, 0.93), 22, 10, -0.003, 0.004)
+  g.add(mesh(reflGeo, headlightReflectorMat(), 'Headlight_JewelReflector'))
 
   // 2) Multi-Projector Crystal Optics
   const n = kind === 'round' ? 1 : kind === 'quad' ? 3 : 2
@@ -118,100 +467,99 @@ export function headlight(w: number, h: number, depth: number, kind: HeadKind, M
     const u = new THREE.Group()
     u.name = 'Projector'
 
-    const barrel = mesh(new THREE.CylinderGeometry(unitR * 0.72, unitR * 0.88, 0.04, 28), M.chrome, 'Projector_Bezel')
+    const barrel = mesh(new THREE.CylinderGeometry(unitR * 0.72, unitR * 0.88, 0.032, 28), M.chrome, 'Projector_Bezel')
     barrel.rotation.z = Math.PI / 2
-    barrel.position.x = -0.016
+    barrel.position.x = -0.004
     u.add(barrel)
 
     const ringSegs = kind === 'quad' ? 6 : 32
     const halo = mesh(new THREE.TorusGeometry(unitR * 0.86, 0.0038, 8, ringSegs), M.ledWhite, 'LED_ProjectorContour')
     halo.rotation.y = Math.PI / 2
-    halo.position.x = -0.001
+    halo.position.x = 0.007
     u.add(halo)
 
     const emitter = mesh(new THREE.SphereGeometry(unitR * 0.34, 16, 12), M.ledWhite, 'Projector_Emitter')
-    emitter.position.x = -0.012
+    emitter.position.x = -0.001
     u.add(emitter)
     const crystal = mesh(new THREE.SphereGeometry(unitR * 0.62, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.46), M.lensClear, 'Projector_CrystalLens')
     crystal.rotation.z = -Math.PI / 2
-    crystal.position.x = -0.006
+    crystal.position.x = 0.004
     crystal.renderOrder = 3
     u.add(crystal)
 
-    u.position.set(0.002, yc, zc)
+    u.position.set(0.003, yc, zc)
     g.add(u)
   }
 
   // 3) Distinct Custom LED Contour Signatures per HeadKind!
   if (kind === 'dual') {
     const drlMain: V3[] = [
-      [0.008, -hh * 0.35, -outSgn * hw * 0.82],
-      [0.01, -hh * 0.74, -outSgn * hw * 0.1],
-      [0.011, -hh * 0.64, outSgn * hw * 0.65],
-      [0.011, hh * 0.58, outSgn * hw * 0.9],
-      [0.009, hh * 0.82, outSgn * hw * 0.25],
+      [0.011, -hh * 0.35, -outSgn * hw * 0.82],
+      [0.013, -hh * 0.74, -outSgn * hw * 0.1],
+      [0.014, -hh * 0.64, outSgn * hw * 0.65],
+      [0.014, hh * 0.58, outSgn * hw * 0.9],
+      [0.012, hh * 0.82, outSgn * hw * 0.25],
     ]
-    g.add(mesh(bentTube(drlMain, 0.0068, 0.025, 10, 44), M.ledWhite, 'LED_DRL_Contour'))
+    g.add(mesh(bentTube(drlMain, 0.0065, 0.025, 10, 44), M.ledWhite, 'LED_DRL_Contour'))
     const brow: V3[] = [
-      [0.009, hh * 0.42, -outSgn * hw * 0.72],
-      [0.01, hh * 0.68, 0],
+      [0.012, hh * 0.42, -outSgn * hw * 0.72],
+      [0.013, hh * 0.68, 0],
     ]
     g.add(mesh(bentTube(brow, 0.0048, 0.02, 8, 20), M.ledAmber, 'LED_Turn'))
   } else if (kind === 'slim') {
     for (const zOff of [-0.24, 0.24]) {
       const chev: V3[] = [
-        [0.01, hh * 0.62, outSgn * hw * (zOff - 0.18)],
-        [0.012, 0, outSgn * hw * (zOff + 0.16)],
-        [0.01, -hh * 0.62, outSgn * hw * (zOff - 0.18)],
+        [0.013, hh * 0.62, outSgn * hw * (zOff - 0.18)],
+        [0.015, 0, outSgn * hw * (zOff + 0.16)],
+        [0.013, -hh * 0.62, outSgn * hw * (zOff - 0.18)],
       ]
-      g.add(mesh(bentTube(chev, 0.0062, 0.015, 10, 28), M.ledWhite, 'LED_DRL_Chevron'))
+      g.add(mesh(bentTube(chev, 0.006, 0.015, 10, 28), M.ledWhite, 'LED_DRL_Chevron'))
     }
     const baseLine: V3[] = [
-      [0.009, -hh * 0.74, -outSgn * hw * 0.75],
-      [0.01, -hh * 0.68, outSgn * hw * 0.78],
+      [0.012, -hh * 0.74, -outSgn * hw * 0.75],
+      [0.013, -hh * 0.68, outSgn * hw * 0.78],
     ]
     g.add(mesh(bentTube(baseLine, 0.005, 0.02, 8, 24), M.ledAmber, 'LED_Turn'))
   } else if (kind === 'quad') {
     const perim: V3[] = [
-      [0.009, 0, -outSgn * hw * 0.86],
-      [0.01, -hh * 0.74, 0],
-      [0.011, -hh * 0.58, outSgn * hw * 0.74],
-      [0.011, hh * 0.62, outSgn * hw * 0.88],
-      [0.01, hh * 0.72, -outSgn * hw * 0.2],
+      [0.012, 0, -outSgn * hw * 0.86],
+      [0.013, -hh * 0.74, 0],
+      [0.014, -hh * 0.58, outSgn * hw * 0.74],
+      [0.014, hh * 0.62, outSgn * hw * 0.88],
+      [0.013, hh * 0.72, -outSgn * hw * 0.2],
     ]
-    g.add(mesh(bentTube(perim, 0.006, 0.025, 10, 44), M.ledWhite, 'LED_DRL_Perimeter'))
-    g.add(mesh(bentTube([[0.01, hh * 0.46, -outSgn * hw * 0.75], [0.01, hh * 0.66, -outSgn * hw * 0.25]], 0.0052, 0.02, 8, 20), M.ledAmber, 'LED_Turn'))
+    g.add(mesh(bentTube(perim, 0.0058, 0.025, 10, 44), M.ledWhite, 'LED_DRL_Perimeter'))
+    g.add(mesh(bentTube([[0.013, hh * 0.46, -outSgn * hw * 0.75], [0.013, hh * 0.66, -outSgn * hw * 0.25]], 0.0052, 0.02, 8, 20), M.ledAmber, 'LED_Turn'))
   } else {
     const chRing = mesh(new THREE.TorusGeometry(Math.min(hw, hh) * 0.96, 0.007, 10, 40), M.chrome, 'Classic_ChromeRing')
     chRing.rotation.y = Math.PI / 2
-    chRing.position.x = 0.008
+    chRing.position.x = 0.011
     g.add(chRing)
   }
 
-  // 4) Convex Optical Refractive Outer Dome + Crisp Gloss-Black Ceramic Perimeter Contour!
+  // 4) True 3D Subdivided Convex Optical Polycarbonate Dome + Ceramic Frit Perimeter Seal!
   const mainShape = makeContour(1.0, 1.0)
-  const bulge = 0.022
-  const lens = mesh(convexLensGeo(mainShape, hw, hh, bulge), M.lensClear, 'Lens_Outer')
-  lens.position.x = 0.008
+  const lensGeo = shapedGridGeo(mainShape, 24, 10, 0.01, 0.022, 0.002)
+  const lens = mesh(lensGeo, headlightLensMat(), 'Lens_Outer')
   lens.castShadow = false
   lens.renderOrder = 4
   g.add(lens)
 
-  g.add(contourRingMesh(mainShape, hw, hh, bulge, 0.0068, M.rubberSeal, 'Headlight_PerimeterContour'))
-  g.add(contourRingMesh(makeContour(0.93, 0.91), hw, hh, bulge * 0.85, 0.0024, M.chrome, 'Headlight_InnerPinContour'))
+  g.add(contourRingMesh(mainShape, 0.01, 0.0065, M.rubberSeal, 'Headlight_PerimeterContour'))
+  g.add(contourRingMesh(makeContour(0.93, 0.91), 0.013, 0.0024, M.chrome, 'Headlight_InnerPinContour'))
 
   return g
 }
 
 /**
- * 5 Distinct Realistic WRC Rear Taillight Architectures (designed to be 3D-bent around the car's rear corner crease!):
- * - 'cClamp': Toyota GR Yaris Rally1 stepped 3D ruby C-hook + recessed smoked pocket + gloss-black upper garnish brow
- * - 'arrowMatrix': Škoda Fabia RS Rally2 angular crystalline wedge + triple illuminated 3D chevron blades
- * - 'lightBlade': Hyundai / Cyber Hyper-Rally sleek smoked-clear dome + twin horizontal laser bars & 3D pixel cubes
- * - 'quadRing': Twin recessed 3D glowing afterburner turbine halos + chrome reflector bowls
- * - 'verticalFang': Aggressive 3-claw diagonal laser fangs inside a dark smoked stepped housing
+ * 5 Distinct Photorealistic Corner-Wrapping WRC Rear Taillight Architectures:
+ * Built with densely subdivided 28x10 parametric grid shells so wrapping around the 90° rear corner crease has:
+ *  - ZERO body paint poking through the reflector chamber or lens!
+ *  - Authentic faceted dark-chrome reflector cells + micro-prism Fresnel ruby/smoked polycarbonate dome optics!
+ *  - Sculpted 3D LED light-guides with frosted optical diffuser sheaths!
  */
-export function taillight(w: number, h: number, depth: number, kind: TailKind, M: Mats, mirrored = false): THREE.Group {
+export function taillight(w: number, h: number, _depth: number, kind: TailKind, M: Mats, mirrored = false): THREE.Group {
+  void _depth
   const g = new THREE.Group()
   g.name = 'Taillight'
   const outSgn = mirrored ? -1 : 1
@@ -226,7 +574,6 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
     const yBot = -hh * sh
 
     if (kind === 'arrowMatrix') {
-      // Sharp crystalline Škoda Fabia RS Rally2 wedge (all edges use curves so curveSegments=28 subdivides for smooth 3D bending!)
       s.moveTo(xIn, yTop * 0.34)
       s.quadraticCurveTo(xIn * 0.62, yTop * 0.64, xIn * 0.25, yTop * 0.92)
       s.quadraticCurveTo(xOut * 0.55, yTop * 1.04, xOut * 1.0, yTop * 0.88)
@@ -235,7 +582,6 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
       s.quadraticCurveTo(xIn * 0.18, yBot * 0.58, xIn * 0.58, yBot * 0.24)
       s.quadraticCurveTo(xIn * 0.8, yTop * 0.05, xIn, yTop * 0.34)
     } else if (kind === 'lightBlade') {
-      // Sleek cyber aerodynamic blade with tapered swept tips
       const k = 0.82
       s.moveTo(xIn, yTop * 0.18 * k)
       s.quadraticCurveTo(0, yTop * 0.88 * k, xOut * 0.98, yTop * 0.68 * k)
@@ -243,7 +589,6 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
       s.quadraticCurveTo(0, yBot * 0.86 * k, xIn * 0.96, yBot * 0.32 * k)
       s.quadraticCurveTo(xIn * 0.98, 0, xIn, yTop * 0.18 * k)
     } else if (kind === 'quadRing') {
-      // Rounded twin-pod GT stadium housing
       s.moveTo(xIn * 0.94, yTop * 0.42)
       s.quadraticCurveTo(xIn * 0.45, yTop * 0.98, xOut * 0.45, yTop * 0.98)
       s.quadraticCurveTo(xOut * 1.02, yTop * 0.92, xOut * 1.02, 0)
@@ -251,7 +596,6 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
       s.quadraticCurveTo(xIn * 0.45, yBot * 0.98, xIn * 0.94, yBot * 0.42)
       s.quadraticCurveTo(xIn * 1.04, 0, xIn * 0.94, yTop * 0.42)
     } else if (kind === 'verticalFang') {
-      // Aggressive angular 3-claw housing (subdivided edges for smooth corner wrap!)
       s.moveTo(xIn * 0.95, yTop * 0.58)
       s.quadraticCurveTo((xIn * 0.95 + xOut * 0.62) * 0.5, yTop * 0.82, xOut * 0.62, yTop * 1.02)
       s.quadraticCurveTo(xOut * 0.84, yTop * 0.8, xOut * 1.02, yTop * 0.54)
@@ -260,7 +604,6 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
       s.quadraticCurveTo(xIn * 0.4, yBot * 0.74, xIn * 0.95, yBot * 0.48)
       s.quadraticCurveTo(xIn * 0.98, 0, xIn * 0.95, yTop * 0.58)
     } else {
-      // 'cClamp': Authentic Toyota GR Yaris Rally1 stepped C-clamp contour
       s.moveTo(xIn, yTop * 0.55)
       s.quadraticCurveTo(xIn * 0.15, yTop * 1.0, xOut * 0.65, yTop * 1.0)
       s.quadraticCurveTo(xOut * 1.03, yTop * 0.94, xOut * 1.02, yTop * 0.08)
@@ -271,32 +614,17 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
     return s
   }
 
-  // Subdivided flush housing shell (shallow depth so nothing ever pokes inside or outside!)
-  const housingGeo = new THREE.ExtrudeGeometry(makeOutline(1.02, 1.03), {
-    depth: Math.min(depth, 0.028),
-    bevelEnabled: true,
-    bevelThickness: 0.003,
-    bevelSize: 0.003,
-    bevelSegments: 2,
-    curveSegments: 28,
-  })
-  housingGeo.rotateY(Math.PI / 2)
-  housingGeo.translate(-Math.min(depth, 0.028) + 0.002, 0, 0)
+  // 1) Densely Subdivided 28x10 Sealed Gloss-Black Outer Housing Shell (stays strictly OUTSIDE painted Body_Shell, skirt seals -4mm into body!)
+  const housingGeo = shapedGridGeo(makeOutline(1.02, 1.03), 28, 10, 0.004, 0.002, -0.005)
   g.add(mesh(housingGeo, M.glossBlack, 'Taillight_Housing'))
 
-  // Deep matte-black / dark-chrome internal multi-chamber reflector well
-  const reflGeo = new THREE.ExtrudeGeometry(makeOutline(0.92, 0.9), {
-    depth: 0.006,
-    bevelEnabled: false,
-    curveSegments: 24,
-  })
-  reflGeo.rotateY(Math.PI / 2)
-  reflGeo.translate(-0.003, 0, 0)
-  g.add(mesh(reflGeo, M.satinBlack, 'Taillight_InnerChamber'))
+  // 2) Photorealistic Faceted Dark-Chrome & Smoked-Honeycomb Multi-Chamber Optical Reflector (strictly at +0.007..0.011m — ZERO body poke-through!)
+  const reflGeo = shapedGridGeo(makeOutline(0.95, 0.93), 28, 10, 0.007, 0.004)
+  g.add(mesh(reflGeo, taillightReflectorMat(), 'Taillight_OpticalReflector'))
 
   const zOut = outSgn * hw * 0.84
   const zIn = -outSgn * hw * 0.82
-  const sampleZ = (t0: number, t1: number, n: number, yFn: (u: number) => number, xOff = 0.008): V3[] => {
+  const sampleZ = (t0: number, t1: number, n: number, yFn: (u: number) => number, xOff = 0.012): V3[] => {
     const pts: V3[] = []
     for (let i = 0; i <= n; i++) {
       const u = i / n
@@ -306,58 +634,61 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
     return pts
   }
 
+  // Helper: adds a realistic recessed dark-chrome channel behind each 3D OLED light-guide so bars look integrated into optical chambers (NOT floating straws!)
+  const addOpticalLedBar = (pts: V3[], radius: number, mat: THREE.Material, name: string) => {
+    const channelPts = pts.map(([x, y, z]) => [x - 0.0025, y, z] as V3)
+    g.add(mesh(bentTube(channelPts, radius * 1.38, 0.02, 10, 36), M.glossBlack, 'LED_OpticalChannel'))
+    g.add(mesh(bentTube(pts, radius, 0.02, 12, 40), mat, name))
+  }
+
   if (kind === 'cClamp') {
-    // GR Yaris Rally1 thick 3D glowing ruby C-hook wrapping outer edge + recessed piano-black inner pocket!
     const cPts: V3[] = [
-      [0.008, hh * 0.58, zIn * 0.92],
-      [0.009, hh * 0.72, zIn * 0.35],
-      [0.01, hh * 0.74, zOut * 0.35],
-      [0.011, hh * 0.68, zOut * 0.86],
-      [0.012, 0, zOut * 0.94],
-      [0.011, -hh * 0.66, zOut * 0.78],
-      [0.01, -hh * 0.72, zOut * 0.2],
-      [0.009, -hh * 0.64, zIn * 0.75],
+      [0.012, hh * 0.58, zIn * 0.92],
+      [0.013, hh * 0.72, zIn * 0.35],
+      [0.014, hh * 0.74, zOut * 0.35],
+      [0.015, hh * 0.68, zOut * 0.86],
+      [0.015, 0, zOut * 0.94],
+      [0.015, -hh * 0.66, zOut * 0.78],
+      [0.014, -hh * 0.72, zOut * 0.2],
+      [0.013, -hh * 0.64, zIn * 0.75],
     ]
-    g.add(mesh(bentTube(cPts, 0.0095, 0.03, 14, 56), M.ledRed, 'LED_Brake'))
-    g.add(mesh(bentTube(cPts.map(([x, y, z]) => [x + 0.003, y, z] as V3), 0.0036, 0.03, 10, 56), M.ledWhite, 'LED_SignatureCore'))
-    // Sculpted dark smoked inner pocket block (exact black island inside the GR Yaris C-ring!)
-    const coreSh = makeOutline(0.54, 0.46)
-    const coreGeo = extrudeX(coreSh, 0.01, 0.002)
-    coreGeo.translate(0.002, 0, -zIn * 0.18)
+    addOpticalLedBar(cPts, 0.0085, M.ledRed, 'LED_Brake')
+    g.add(mesh(bentTube(cPts.map(([x, y, z]) => [x + 0.003, y, z] as V3), 0.0032, 0.03, 10, 52), M.ledWhite, 'LED_SignatureCore'))
+    // Densely subdivided smoked piano-black inner island inside the GR Yaris C-ring!
+    const coreGeo = shapedGridGeo(makeOutline(0.54, 0.46), 16, 6, 0.011, 0.003, 0.005)
+    coreGeo.translate(0, 0, -zIn * 0.16)
     g.add(mesh(coreGeo, M.glossBlack, 'Taillight_SmokedCore'))
-    // Lower amber turn strip + reverse LED bar
-    g.add(mesh(bentTube(sampleZ(0.08, 0.62, 12, (u) => -hh * (0.14 + 0.06 * u), 0.009), 0.0042, 0.02, 8, 24), M.ledAmber, 'LED_Turn'))
-    g.add(mesh(bentTube(sampleZ(0.06, 0.42, 10, () => hh * 0.14, 0.009), 0.0045, 0.02, 8, 20), M.ledWhite, 'LED_Reverse'))
-    // Sculpted gloss-black aerodynamic upper garnish brow (matches GR Yaris photo!)
-    g.add(mesh(bentTube(sampleZ(0.0, 1.02, 18, (u) => hh * (0.76 + 0.22 * Math.sin(u * Math.PI * 0.7)), 0.014), 0.009, 0.03, 10, 36), M.glossBlack, 'Taillight_UpperBrow'))
+    addOpticalLedBar(sampleZ(0.08, 0.62, 12, (u) => -hh * (0.14 + 0.06 * u), 0.013), 0.004, M.ledAmber, 'LED_Turn')
+    addOpticalLedBar(sampleZ(0.06, 0.42, 10, () => hh * 0.14, 0.013), 0.0042, M.ledWhite, 'LED_Reverse')
+    g.add(mesh(bentTube(sampleZ(0.0, 1.02, 20, (u) => hh * (0.76 + 0.22 * Math.sin(u * Math.PI * 0.7)), 0.018), 0.0085, 0.03, 10, 40), M.glossBlack, 'Taillight_UpperBrow'))
   } else if (kind === 'arrowMatrix') {
-    // Škoda Fabia RS Rally2 crystalline upper light-bar + 3 sharp illuminated chevron blades!
-    g.add(mesh(bentTube(sampleZ(0.04, 0.96, 18, (u) => hh * (0.42 + 0.34 * u), 0.01), 0.0072, 0.02, 12, 40), M.ledRed, 'LED_Brake'))
-    g.add(mesh(bentTube(sampleZ(0.08, 0.92, 18, (u) => -hh * (0.28 + 0.42 * u), 0.009), 0.0058, 0.02, 10, 36), M.ledRed, 'LED_Brake'))
+    addOpticalLedBar(sampleZ(0.04, 0.96, 20, (u) => hh * (0.42 + 0.34 * u), 0.014), 0.0064, M.ledRed, 'LED_Brake')
+    addOpticalLedBar(sampleZ(0.08, 0.92, 20, (u) => -hh * (0.28 + 0.42 * u), 0.013), 0.0052, M.ledRed, 'LED_Brake')
     for (let k = 0; k < 3; k++) {
       const tc = 0.28 + k * 0.24
       const chev: V3[] = [
-        [0.009, hh * (0.34 + 0.2 * tc), zIn + (zOut - zIn) * (tc - 0.06)],
-        [0.012, hh * 0.04, zIn + (zOut - zIn) * (tc + 0.07)],
-        [0.009, -hh * (0.24 + 0.2 * tc), zIn + (zOut - zIn) * (tc - 0.04)],
+        [0.013, hh * (0.34 + 0.2 * tc), zIn + (zOut - zIn) * (tc - 0.06)],
+        [0.016, hh * 0.04, zIn + (zOut - zIn) * (tc + 0.07)],
+        [0.013, -hh * (0.24 + 0.2 * tc), zIn + (zOut - zIn) * (tc - 0.04)],
       ]
-      g.add(mesh(bentTube(chev, 0.0055, 0.012, 10, 24), M.ledRed, 'LED_Brake'))
+      addOpticalLedBar(chev, 0.005, M.ledRed, 'LED_Brake')
     }
-    g.add(mesh(bentTube(sampleZ(0.06, 0.68, 14, (u) => -hh * (0.04 + 0.08 * u), 0.01), 0.0042, 0.02, 8, 24), M.ledAmber, 'LED_Turn'))
-    g.add(mesh(bentTube(sampleZ(0.05, 0.36, 10, () => hh * 0.08, 0.009), 0.0042, 0.02, 8, 18), M.ledWhite, 'LED_Reverse'))
+    addOpticalLedBar(sampleZ(0.06, 0.68, 14, (u) => -hh * (0.04 + 0.08 * u), 0.014), 0.004, M.ledAmber, 'LED_Turn')
+    addOpticalLedBar(sampleZ(0.05, 0.36, 10, () => hh * 0.08, 0.013), 0.004, M.ledWhite, 'LED_Reverse')
   } else if (kind === 'lightBlade') {
-    // Cyber Twin-Blade + 6 Parametric 3D Illuminated Pixel Blocks!
-    g.add(mesh(bentTube(sampleZ(0.02, 0.98, 20, (u) => hh * (0.22 + 0.24 * Math.sin(u * Math.PI)), 0.011), 0.0068, 0.02, 12, 44), M.ledRed, 'LED_Brake'))
-    g.add(mesh(bentTube(sampleZ(0.06, 0.94, 18, (u) => -hh * (0.24 + 0.16 * Math.sin(u * Math.PI)), 0.01), 0.005, 0.02, 10, 36), M.ledRed, 'LED_Brake'))
+    addOpticalLedBar(sampleZ(0.02, 0.98, 22, (u) => hh * (0.22 + 0.24 * Math.sin(u * Math.PI)), 0.014), 0.0062, M.ledRed, 'LED_Brake')
+    addOpticalLedBar(sampleZ(0.06, 0.94, 20, (u) => -hh * (0.24 + 0.16 * Math.sin(u * Math.PI)), 0.013), 0.0048, M.ledRed, 'LED_Brake')
     for (let p = 0; p < 6; p++) {
       const tp = 0.16 + p * 0.14
-      const pix = mesh(new THREE.BoxGeometry(0.008, hh * 0.2, Math.abs(zOut - zIn) * 0.075), p === 5 ? M.ledAmber : M.ledRed, p === 5 ? 'LED_Turn' : 'LED_Brake')
-      pix.position.set(0.01, 0, zIn + (zOut - zIn) * tp)
-      g.add(pix)
+      const zc = zIn + (zOut - zIn) * tp
+      const pod = mesh(new THREE.BoxGeometry(0.008, hh * 0.25, Math.abs(zOut - zIn) * 0.09), M.glossBlack, 'LED_PixelBezel')
+      pod.position.set(0.011, 0, zc)
+      const pix = mesh(new THREE.BoxGeometry(0.008, hh * 0.19, Math.abs(zOut - zIn) * 0.07), p === 5 ? M.ledAmber : M.ledRed, p === 5 ? 'LED_Turn' : 'LED_Brake')
+      pix.position.set(0.014, 0, zc)
+      g.add(pod, pix)
     }
-    g.add(mesh(bentTube(sampleZ(0.04, 0.34, 8, () => -hh * 0.02, 0.009), 0.0042, 0.015, 8, 16), M.ledWhite, 'LED_Reverse'))
+    addOpticalLedBar(sampleZ(0.04, 0.34, 8, () => -hh * 0.02, 0.013), 0.004, M.ledWhite, 'LED_Reverse')
   } else if (kind === 'quadRing') {
-    // Twin 3D Recessed Afterburner Halos + Chrome Reflector Bowls!
     for (const [tc, rScale, innerMat, innerName] of [
       [0.3, 0.58, M.ledWhite, 'LED_Reverse'],
       [0.72, 0.66, M.ledAmber, 'LED_Turn'],
@@ -367,45 +698,43 @@ export function taillight(w: number, h: number, depth: number, kind: TailKind, M
       const ringPts: V3[] = []
       for (let a = 0; a <= 28; a++) {
         const ang = (a / 28) * Math.PI * 2
-        ringPts.push([0.01, Math.sin(ang) * rRing, zc + Math.cos(ang) * rRing * 1.08])
+        ringPts.push([0.014, Math.sin(ang) * rRing, zc + Math.cos(ang) * rRing * 1.08])
       }
-      g.add(mesh(bentTube(ringPts, 0.0072, 0.015, 12, 44), M.ledRed, 'LED_Brake'))
-      const bowl = mesh(new THREE.CylinderGeometry(rRing * 0.85, rRing * 0.45, 0.01, 24), M.reflector, 'Ring_Reflector')
+      addOpticalLedBar(ringPts, 0.0066, M.ledRed, 'LED_Brake')
+      const bowl = mesh(new THREE.CylinderGeometry(rRing * 0.85, rRing * 0.45, 0.008, 24), M.reflector, 'Ring_Reflector')
       bowl.rotation.z = Math.PI / 2
-      bowl.position.set(0.004, 0, zc)
-      const core = mesh(new THREE.CylinderGeometry(rRing * 0.28, rRing * 0.28, 0.008, 18), innerMat, innerName)
+      bowl.position.set(0.01, 0, zc)
+      const core = mesh(new THREE.CylinderGeometry(rRing * 0.28, rRing * 0.28, 0.007, 18), innerMat, innerName)
       core.rotation.z = Math.PI / 2
-      core.position.set(0.009, 0, zc)
+      core.position.set(0.013, 0, zc)
       g.add(bowl, core)
     }
   } else {
-    // 'verticalFang': 3 Aggressive Angled 3D Laser Claws + Upper DRL Brow!
-    g.add(mesh(bentTube(sampleZ(0.05, 0.94, 16, (u) => hh * (0.48 + 0.32 * u), 0.01), 0.0062, 0.02, 10, 36), M.ledRed, 'LED_Brake'))
+    addOpticalLedBar(sampleZ(0.05, 0.94, 18, (u) => hh * (0.48 + 0.32 * u), 0.014), 0.0056, M.ledRed, 'LED_Brake')
     for (let k = 0; k < 3; k++) {
       const tc = 0.24 + k * 0.28
       const fangPts: V3[] = [
-        [0.01, hh * (0.44 + k * 0.12), zIn + (zOut - zIn) * (tc + 0.08)],
-        [0.013, 0, zIn + (zOut - zIn) * (tc + 0.02)],
-        [0.01, -hh * (0.58 + k * 0.08), zIn + (zOut - zIn) * (tc - 0.07)],
+        [0.013, hh * (0.44 + k * 0.12), zIn + (zOut - zIn) * (tc + 0.08)],
+        [0.016, 0, zIn + (zOut - zIn) * (tc + 0.02)],
+        [0.013, -hh * (0.58 + k * 0.08), zIn + (zOut - zIn) * (tc - 0.07)],
       ]
-      g.add(mesh(bentTube(fangPts, 0.0076, 0.02, 12, 28), M.ledRed, 'LED_Brake'))
+      addOpticalLedBar(fangPts, 0.0068, M.ledRed, 'LED_Brake')
     }
-    g.add(mesh(bentTube(sampleZ(0.08, 0.55, 10, () => -hh * 0.52, 0.009), 0.0045, 0.015, 8, 20), M.ledAmber, 'LED_Turn'))
-    g.add(mesh(bentTube(sampleZ(0.06, 0.32, 8, () => -hh * 0.28, 0.009), 0.0042, 0.015, 8, 16), M.ledWhite, 'LED_Reverse'))
+    addOpticalLedBar(sampleZ(0.08, 0.55, 10, () => -hh * 0.52, 0.013), 0.0042, M.ledAmber, 'LED_Turn')
+    addOpticalLedBar(sampleZ(0.06, 0.32, 8, () => -hh * 0.28, 0.013), 0.004, M.ledWhite, 'LED_Reverse')
   }
 
-  // Convex Refractive Outer Polycarbonate Dome (smoked-clear on 'lightBlade' & 'cClamp' inner contrast, deep ruby on classic/arrow/fang!)
+  // 3) Densely Subdivided 28x10 Micro-Prism Fresnel Polycarbonate Outer Lens Dome (100% smooth 90° corner wrap!)
   const mainShape = makeOutline(1.0, 1.0)
-  const bulge = 0.012
-  const lensMat = kind === 'lightBlade' ? M.lensClear : M.lensRed
-  const lens = mesh(convexLensGeo(mainShape, hw, hh, bulge), lensMat, 'Lens_Red')
-  lens.position.x = 0.006
+  const lensGeo = shapedGridGeo(mainShape, 28, 10, 0.012, 0.014, 0.004)
+  const lens = mesh(lensGeo, taillightLensMat(kind === 'lightBlade'), 'Lens_Red')
   lens.castShadow = false
   lens.renderOrder = 4
   g.add(lens)
 
-  g.add(contourRingMesh(mainShape, hw, hh, bulge, 0.0062, M.glossBlack, 'Taillight_PerimeterContour'))
-  g.add(contourRingMesh(makeOutline(0.93, 0.91), hw, hh, bulge * 0.8, 0.0022, M.rubberSeal, 'Taillight_InnerContour'))
+  // 4) Sealed Gloss-Black Ceramic Bezel Gasket & Outer Contour Trim hugging Body_Shell flush!
+  g.add(contourRingMesh(mainShape, 0.011, 0.0062, M.glossBlack, 'Taillight_PerimeterContour'))
+  g.add(contourRingMesh(makeOutline(0.95, 0.93), 0.014, 0.0022, M.rubberSeal, 'Taillight_InnerContour'))
 
   return g
 }
@@ -1285,22 +1614,93 @@ export function towEye(M: Mats, strap: boolean): THREE.Group {
   return g
 }
 
+let _fuelCapMat: THREE.MeshPhysicalMaterial | null = null
+
+/** Machined CNC billet anodized FIA motorsport fuel-filler cap texture */
+function fuelCapFaceMat(): THREE.MeshPhysicalMaterial {
+  if (_fuelCapMat) return _fuelCapMat
+  const S = 256
+  const c = document.createElement('canvas')
+  c.width = S; c.height = S
+  const g = c.getContext('2d')!
+  const cx = S / 2,
+    cy = S / 2
+
+  // Brushed billet metallic radial lathe sheen
+  const rad = g.createRadialGradient(cx, cy, 8, cx, cy, cx)
+  rad.addColorStop(0, '#444954')
+  rad.addColorStop(0.58, '#8d94a0')
+  rad.addColorStop(0.68, '#1e2128')
+  rad.addColorStop(0.74, '#adb4bf')
+  rad.addColorStop(0.92, '#7c8390')
+  rad.addColorStop(1, '#262930')
+  g.fillStyle = rad
+  g.fillRect(0, 0, S, S)
+
+  // Fine concentric CNC lathe grooves
+  for (let r = 12; r < cx - 4; r += 4) {
+    g.strokeStyle = r % 8 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.14)'
+    g.lineWidth = 1
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke()
+  }
+  // Laser-etched FIA motorsport fuel collar ring label
+  g.save()
+  g.strokeStyle = 'rgba(235,240,248,0.62)'
+  g.lineWidth = 2
+  g.setLineDash([12, 8])
+  g.beginPath(); g.arc(cx, cy, cx * 0.77, 0, Math.PI * 2); g.stroke()
+  g.setLineDash([])
+  g.fillStyle = '#0e1015'
+  g.font = '900 18px system-ui, Arial, sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText('FIA FUEL', cx, cy - 30)
+  g.font = '800 13px system-ui, Arial, sans-serif'
+  g.fillText('UNLEADED', cx, cy + 32)
+  g.restore()
+
+  const map = new THREE.CanvasTexture(c)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+  _fuelCapMat = new THREE.MeshPhysicalMaterial({
+    map,
+    metalness: 0.88,
+    roughness: 0.28,
+    clearcoat: 0.45,
+    envMapIntensity: 1.35,
+  })
+  _fuelCapMat.name = 'MI_FuelCap_MachinedCNC'
+  return _fuelCapMat
+}
+
 export function fuelCap(M: Mats): THREE.Group {
   const g = new THREE.Group()
   g.name = 'FuelCap'
-  const ring = mesh(new THREE.CylinderGeometry(0.06, 0.062, 0.008, 36), M.aluminium, 'Fuel_Ring')
+  // Sealed rubber backing gasket + machined outer CNC billet flange collar (strictly x >= -0.003 -> ZERO body Z-fighting!)
+  const gasket = mesh(new THREE.CylinderGeometry(0.068, 0.072, 0.008, 36), M.rubberSeal, 'Fuel_Gasket')
+  gasket.rotation.z = Math.PI / 2
+  gasket.position.x = 0.001
+  const ring = mesh(new THREE.CylinderGeometry(0.064, 0.066, 0.01, 36), M.aluminium, 'Fuel_Ring')
   ring.rotation.z = Math.PI / 2
-  const cap = mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.012, 36), M.aluminiumDark, 'Fuel_Cap')
+  ring.position.x = 0.005
+  // Recessed anodized dark well + laser-etched CNC cap disc
+  const well = mesh(new THREE.CylinderGeometry(0.049, 0.049, 0.008, 36), M.satinBlack, 'Fuel_Well')
+  well.rotation.z = Math.PI / 2
+  well.position.x = 0.009
+  const cap = mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.008, 36), M.aluminiumDark, 'Fuel_Cap')
   cap.rotation.z = Math.PI / 2
-  cap.position.x = 0.004
-  const lever = mesh(new THREE.BoxGeometry(0.01, 0.012, 0.075), M.towRed, 'Fuel_Lever')
-  lever.position.x = 0.012
-  g.add(ring, cap, lever)
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2
-    const b = mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.006, 6), M.bolt, 'Fuel_Bolt')
+  cap.position.x = 0.012
+  const capFace = mesh(new THREE.CircleGeometry(0.043, 36), fuelCapFaceMat(), 'Fuel_CapFace')
+  capFace.rotation.y = Math.PI / 2
+  capFace.position.x = 0.0165
+  const lever = mesh(new THREE.BoxGeometry(0.009, 0.014, 0.068), M.towRed, 'Fuel_Lever')
+  lever.position.x = 0.02
+  g.add(gasket, ring, well, cap, capFace, lever)
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2
+    const b = mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.006, 6), M.stainless, 'Fuel_Bolt')
     b.rotation.z = Math.PI / 2
-    b.position.set(0.006, Math.cos(a) * 0.053, Math.sin(a) * 0.053)
+    b.position.set(0.011, Math.cos(a) * 0.056, Math.sin(a) * 0.056)
     g.add(b)
   }
   return g
