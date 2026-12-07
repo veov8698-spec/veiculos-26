@@ -155,6 +155,21 @@ function bodyModel(s: CarSpec) {
     const wArch = wBase + archOut
     const wSill = wBase + flareAmp * 0.35 * Math.max(fBlister, rBlister) + 0.015 * midWaist
 
+    if (s.desertShape) {
+      // Tall, chunky, muscular slab-sided Dakar T1+ / Hilux DKR body cross-section (high full shoulders, zero flattened pancake taper!)
+      return [
+        [0, y0],
+        [wSill * 0.88, y0],
+        [wSill * 0.99, y0 + h * 0.1],
+        [wArch * 1.0, y0 + h * 0.3],
+        [wArch * 1.015, y0 + h * 0.58], // tall chunky Dakar armor flank!
+        [wArch * 0.99, y0 + h * 0.78], // high crisp off-road fender shoulder!
+        [wBase * 0.96, y1 - h * 0.14], // muscular high beltline step!
+        [wBase * 0.92, y1 - h * 0.025],
+        [wBase * 0.6, y1 + cr * 0.8],
+        [0, y1 + cr],
+      ]
+    }
     return [
       [0, y0],
       [wSill * 0.84, y0],
@@ -262,11 +277,11 @@ export function buildCar(s: CarSpec): BuiltCar {
   const { xF, xR } = m
   const T = s.tire
   const isDesert = Boolean(s.desertShape)
-  const Ra = isDesert ? T.R + 0.145 : T.R + 0.075
+  const Ra = isDesert ? T.R + 0.185 : T.R + 0.075
 
   // ------------------------------------------------------------ materials
   const door0 = Math.min(s.xa + 0.16, s.wb / 2 - Ra - 0.03)
-  const doorLen = s.doors === 4 ? 0.9 : s.desertShape === 'dakarT1' ? 0.94 : s.desertShape === 'trophyTruck' ? 1.2 : 1.15
+  const doorLen = s.doors === 4 ? 0.9 : s.desertShape === 'dakarT1' ? 0.92 : s.desertShape === 'trophyTruck' ? 1.12 : 1.15
   const xB = door0 - doorLen
   const xRD = -s.wb / 2 + Ra + 0.03
   const doorX = (door0 + xB) / 2
@@ -713,7 +728,12 @@ export function buildCar(s: CarSpec): BuiltCar {
   for (const sd of [-1, 1]) {
     sideSegments.forEach(([bf, tf, br, tr], i) => {
       const isSteelSeg = sideHasRearGrille && i === sideSegments.length - 1
-      if (isSteelSeg) {
+      if (isSteelSeg && s.desertShape === 'trophyTruck') {
+        // Solid Painted Armored Dakar Cab Sail (exact Toyota Hilux GR DKR T1+ chunky rear cab quarter!)
+        const evalCabSail = makeSideEval(bf, tf, br, tr, sd, 0.008)
+        const sailMesh = mesh(curvedSlab(evalCabSail, V(0, 0, sd), 0.024, 10, 8), M.paint, `Dakar_CabSail_${sd > 0 ? 'R' : 'L'}`)
+        gh.add(sailMesh)
+      } else if (isSteelSeg) {
         const a = V(bf, yb(bf), sd * zb(bf))
         const b = V(br, yb(br), sd * zb(br))
         const c = V(tr, roofEdgeY(tr), sd * zt(tr))
@@ -1634,10 +1654,9 @@ export function buildCar(s: CarSpec): BuiltCar {
       // Contoured WRC flexible mudflap bolted right onto the lower wheel arch lip!
       if (s.mudFlaps) {
         const flapTopY = Math.max(T.R * 0.92, m.bot(wx - Ra + 0.04) + 0.1)
-        const flapH = isDesert && wx < 0 ? Math.max(0.32, flapTopY - T.R * 0.26) : Math.max(0.15, flapTopY - T.R * 0.32)
+        const flapH = isDesert && wx < 0 ? Math.max(0.28, flapTopY - T.R * 0.32) : Math.max(0.15, flapTopY - T.R * 0.32)
         const mf = buildMudFlap(T.w + 0.045, flapH, sd, s.livery.a1, M)
-        mf.position.set(wx - Ra + 0.035, flapTopY, sd * (ht + 0.01))
-        if (isDesert && wx < 0) mf.rotation.z = -0.18
+        mf.position.set(wx - Ra + 0.055, flapTopY, sd * (ht + 0.01))
         trimGrp.add(mf)
       }
     }
@@ -2398,7 +2417,7 @@ export function buildCar(s: CarSpec): BuiltCar {
   }
 
   // ------------------------------------------------------------ chassis, beefy rally suspension, centered exhaust
-  const strutTop = isDesert ? T.R + 0.62 : T.R + 0.48
+  const strutTop = isDesert ? T.R + 0.72 : T.R + 0.48
   const front = buildAxle({ x: fx, halfTrack: halfTrackF, R: T.R, front: true, drive: true, strutTopY: strutTop, desert: isDesert }, M)
   const rear = buildAxle({ x: rx, halfTrack: halfTrackR, R: T.R, front: false, drive: true, strutTopY: strutTop, desert: isDesert }, M)
   chassis.add(front, rear)
@@ -2652,28 +2671,28 @@ export function buildCar(s: CarSpec): BuiltCar {
           radGrp.add(blade)
         }
       }
-      radGrp.position.set(cabBackX - 0.3, s.tailTop + 0.12, 0)
+      radGrp.position.set(cabBackX - 0.24, s.tailTop + 0.04, 0)
       radGrp.rotation.z = 0.62
       bedGrp.add(radGrp)
     }
 
-    // Iconic Baja Vertical Race Number Shark-Fin Plate (#300 / #321) sticking up behind the cab!
+    // Compact Baja Dorsal Number Shark-Fin Plate (#300 / #321) nestled sleekly behind the cab roof!
     {
       const finSh = new THREE.Shape()
       finSh.moveTo(0, 0)
-      finSh.lineTo(0.48, 0)
-      finSh.lineTo(0.38, 0.3)
-      finSh.lineTo(0.04, 0.32)
+      finSh.lineTo(0.42, 0)
+      finSh.lineTo(0.32, 0.21)
+      finSh.lineTo(0.04, 0.22)
       finSh.closePath()
       const finGeo = extrudeShape(finSh, 0.016, 0.003)
       const finMesh = mesh(finGeo, M.carbonGloss, 'Trophy_NumberSharkFin')
-      const finX = cabBackX - 0.58
-      const finY = cabTopY - 0.02
+      const finX = cabBackX - 0.46
+      const finY = cabTopY - 0.04
       finMesh.position.set(finX, finY, 0)
       bedGrp.add(finMesh)
       for (const sd of [-1, 1]) {
-        const numPlate = decalBanner(0.24, 0.16, `#${s.livery.number}`, 'TROPHY', '#0b0d12', '#ffffff', s.livery.a1)
-        numPlate.position.set(finX + 0.22, finY + 0.155, sd * 0.0125)
+        const numPlate = decalBanner(0.22, 0.135, `#${s.livery.number}`, 'TROPHY', '#0b0d12', '#ffffff', s.livery.a1)
+        numPlate.position.set(finX + 0.195, finY + 0.115, sd * 0.0125)
         if (sd < 0) numPlate.rotation.y = Math.PI
         numPlate.name = `Trophy_NumberPlate_${sd > 0 ? 'R' : 'L'}`
         bedGrp.add(numPlate)
@@ -2749,10 +2768,10 @@ export function buildCar(s: CarSpec): BuiltCar {
       sp.scale.setScalar(spScale)
       sp.rotation.x = -Math.PI / 2 // outer beadlock rim face points +Y (upward!)
       sparePivot.add(sp)
-      const spX = xR + 0.68
-      const spY = s.tailTop - 0.01
+      const spX = xR + 0.56
+      const spY = s.tailTop - 0.04
       sparePivot.position.set(spX, spY, 0)
-      sparePivot.rotation.z = -0.44 // front edge dips into bed, rear knobby tread rises proudly over tailgate!
+      sparePivot.rotation.z = -0.46 // front edge dips into bed, rear knobby tread rises proudly over tailgate!
       bedGrp.add(sparePivot)
 
       // Convert world cage-rail anchor positions cleanly into sparePivot local coordinates -> ZERO tire clipping!
@@ -2761,8 +2780,8 @@ export function buildCar(s: CarSpec): BuiltCar {
         const dx = wx_ - spX,
           dy = wy_ - spY,
           dz = wz_
-        const cs = Math.cos(0.44),
-          sn = Math.sin(0.44)
+        const cs = Math.cos(0.46),
+          sn = Math.sin(0.46)
         return V(dx * cs - dy * sn, dx * sn + dy * cs, dz)
       }
       addZeroClipSpareStraps(
@@ -2809,9 +2828,9 @@ export function buildCar(s: CarSpec): BuiltCar {
     dakarGrp.name = 'Desert_DakarT1_Kit'
     const cargoStrapMat = wovenCargoStrapMat(s.livery.a1, '#1a1d24')
 
-    // 1) Sculpted Dakar T1+ Carbon Side-Pod Cooling Air-Intake Scoops behind doors (clean Dacia Sandrider / Hunter BRX look!)
+    // 1) Sculpted Dakar T1+ Carbon Side-Pod Cooling Air-Intake Scoops behind doors (100% clear ahead of oversized rear wheel arch!)
     for (const sd of [-1, 1] as (-1 | 1)[]) {
-      const scX = -0.68
+      const scX = -0.52
       const scY = (s.y0 + s.beltR) * 0.5 + 0.04
       const scZ = m.surfaceZ(scX, scY)
       const scoopGrp = new THREE.Group()
@@ -2820,16 +2839,16 @@ export function buildCar(s: CarSpec): BuiltCar {
       scoopGrp.rotation.y = -sd * 0.1
 
       // Sleek beveled carbon shroud housing flush against rear quarter flank
-      const shFrame = mesh(new THREE.BoxGeometry(0.46, 0.24, 0.055), M.carbonGloss, 'SidePod_CarbonShroud')
+      const shFrame = mesh(new THREE.BoxGeometry(0.36, 0.24, 0.055), M.carbonGloss, 'SidePod_CarbonShroud')
       shFrame.position.set(0, 0, sd * 0.018)
       const shGrille = mesh(new THREE.BoxGeometry(0.014, 0.195, 0.044), M.meshGrille, 'SidePod_IntakeMesh')
-      shGrille.position.set(0.225, 0, sd * 0.022)
-      const shAccent = mesh(new THREE.BoxGeometry(0.42, 0.012, 0.01), M.caliper, 'SidePod_AccentStrip')
+      shGrille.position.set(0.175, 0, sd * 0.022)
+      const shAccent = mesh(new THREE.BoxGeometry(0.32, 0.012, 0.01), M.caliper, 'SidePod_AccentStrip')
       shAccent.position.set(-0.01, -0.105, sd * 0.046)
       scoopGrp.add(shFrame, shGrille, shAccent)
       for (const vy of [-0.055, 0, 0.055]) {
-        const vane = mesh(new THREE.BoxGeometry(0.18, 0.009, 0.048), M.satinBlack, 'SidePod_GuideVane')
-        vane.position.set(0.13, vy, sd * 0.022)
+        const vane = mesh(new THREE.BoxGeometry(0.14, 0.009, 0.048), M.satinBlack, 'SidePod_GuideVane')
+        vane.position.set(0.1, vy, sd * 0.022)
         scoopGrp.add(vane)
       }
       dakarGrp.add(scoopGrp)
